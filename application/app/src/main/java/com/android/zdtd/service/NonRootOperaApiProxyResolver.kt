@@ -8,6 +8,9 @@ import java.net.Socket
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Non-root counterpart of the existing root Opera API-proxy resolver.
@@ -23,10 +26,21 @@ internal object NonRootOperaApiProxyResolver {
   private const val DOWNLOAD_TIMEOUT_MS = 15_000
   private const val MAX_LIST_BYTES = 1024 * 1024
 
-  fun resolve(raw: String, cacheFile: File, logFile: File): String? {
+  suspend fun resolve(
+    raw: String,
+    cacheFile: File,
+    logFile: File,
+    readListFile: (File) -> String = ::readLimited,
+    downloadList: (String) -> String = ::downloadLimited,
+    probe: ((String) -> Boolean)? = null,
+  ): String? {
+    // A blocking operation already in progress can finish. Check cancellation between operations.
+    val context = currentCoroutineContext()
+    context.ensureActive()
     logFile.parentFile?.mkdirs()
     logFile.writeText("")
-    val candidates = collectCandidates(raw, cacheFile, logFile)
+    val candidates = collectCandidates(raw, cacheFile, logFile, readListFile, downloadList)
+    context.ensureActive()
     if (candidates.isEmpty()) {
       appendLog(logFile, if (raw.isBlank()) "api_proxy is empty -> start without -api-proxy" else "no valid api_proxy candidates -> start without -api-proxy")
       return null
@@ -34,7 +48,12 @@ internal object NonRootOperaApiProxyResolver {
 
     appendLog(logFile, "checking ${candidates.size} api_proxy candidate(s)")
     candidates.forEach { candidate ->
-      val ok = runCatching { check(candidate) }.getOrDefault(false)
+      context.ensureActive()
+      val ok = runCatching { probe?.invoke(candidate.original) ?: check(candidate) }.getOrElse {
+        if (it is CancellationException) throw it
+        false
+      }
+      context.ensureActive()
       appendLog(logFile, "${if (ok) "OK" else "FAIL"} ${mask(candidate.original)}")
       if (ok) {
         appendLog(logFile, "selected ${mask(candidate.original)}")
@@ -45,7 +64,14 @@ internal object NonRootOperaApiProxyResolver {
     return null
   }
 
-  private fun collectCandidates(raw: String, cacheFile: File, logFile: File): List<Candidate> {
+  private suspend fun collectCandidates(
+    raw: String,
+    cacheFile: File,
+    logFile: File,
+    readListFile: (File) -> String,
+    downloadList: (String) -> String,
+  ): List<Candidate> {
+    val context = currentCoroutineContext()
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return emptyList()
 
@@ -55,7 +81,9 @@ internal object NonRootOperaApiProxyResolver {
       appendLog(logFile, "api_proxy list file mode: ${files.size} file(s)")
       val combined = buildString {
         files.forEach { path ->
-          val text = runCatching { readLimited(File(path)) }.getOrElse {
+          context.ensureActive()
+          val text = runCatching { readListFile(File(path)) }.getOrElse {
+            if (it is CancellationException) throw it
             appendLog(logFile, "failed to read api_proxy list file ${path}: ${it.message}")
             ""
           }
@@ -65,7 +93,9 @@ internal object NonRootOperaApiProxyResolver {
           }
         }
       }
+      context.ensureActive()
       writeCache(cacheFile, combined, logFile)
+      context.ensureActive()
       return parseCandidates(combined, logFile)
     }
 
@@ -74,7 +104,9 @@ internal object NonRootOperaApiProxyResolver {
       appendLog(logFile, "api_proxy list url mode: ${listUrls.size} URL(s)")
       val combined = buildString {
         listUrls.forEach { url ->
-          val text = runCatching { downloadLimited(url) }.getOrElse {
+          context.ensureActive()
+          val text = runCatching { downloadList(url) }.getOrElse {
+            if (it is CancellationException) throw it
             appendLog(logFile, "failed to download api_proxy list from ${mask(url)}: ${it.message}")
             ""
           }
@@ -84,7 +116,9 @@ internal object NonRootOperaApiProxyResolver {
           }
         }
       }
+      context.ensureActive()
       writeCache(cacheFile, combined, logFile)
+      context.ensureActive()
       return parseCandidates(combined, logFile)
     }
 

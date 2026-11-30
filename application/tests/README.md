@@ -57,6 +57,13 @@ With the same dependencies, add `NonRootVpnHealth.kt` and compile/run
 It uses local `sh` children to simulate Direct backend exit alongside a fake HEV
 and tests that an intentional Stop does not report a backend failure.
 
+For cancellation during Opera proxy preparation, compile
+`nonroot-start/opera-api-proxy/NonRootOperaApiProxyResolverTest.kt` with
+`NonRootOperaApiProxyResolver.kt`, `kotlinx-coroutines-core-jvm`, and the
+compiled app classpath (for `BoundedLogWriter`). Run
+`com.android.zdtd.service.NonRootOperaApiProxyResolverTestKt`. File reads,
+downloads and candidate checks are substituted; no network is contacted.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

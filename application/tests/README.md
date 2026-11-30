@@ -73,6 +73,12 @@ app sources, then run `com.android.zdtd.service.ui.MihomoYamlDraftTestKt`.
 It checks the draft and saved baseline after a delayed callback, not the
 ordering of multiple writes to the daemon.
 
+For ordering, compile `mihomo/MihomoYamlWritesTest.kt` with
+`ui/MihomoYamlDraft.kt`, `ui/MihomoYamlSections.kt`, and `ui/MihomoYamlWrites.kt`
+from the app sources. Run `com.android.zdtd.service.ui.MihomoYamlWritesTestKt`.
+The fake daemon covers concurrent submissions from different sections, failed
+writes and retries, stale full documents, and preservation of raw drafts.
+
 On Linux, `diagnostics/DpiProcessLifetimeTest.kt` exercises EOF and cancellation
 using local `sh` and `cat` children, without root or network. Set `COROUTINES_JAR`
 to the local `kotlinx-coroutines-core-jvm` JAR:

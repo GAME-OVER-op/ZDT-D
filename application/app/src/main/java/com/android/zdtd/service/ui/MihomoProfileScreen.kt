@@ -105,8 +105,7 @@ private data class MihomoPendingChange(
   val title: String,
   val message: String,
   val detail: String,
-  val yaml: String,
-  val addProxyToDefaultGroup: String? = null,
+  val edit: MihomoYamlEdit,
 )
 
 
@@ -426,23 +425,6 @@ rules:
 """.trimIndent() + "\n"
 }
 
-private fun extractTopLevelYamlSection(yaml: String, section: String): String {
-  val lines = yaml.replace("\r\n", "\n").split("\n")
-  val start = lines.indexOfFirst { it.trim() == "$section:" || it.trim().startsWith("$section: ") }
-  if (start < 0) return "$section:\n"
-  var end = lines.size
-  for (i in start + 1 until lines.size) {
-    val line = lines[i]
-    if (line.isBlank() || line.startsWith(" ") || line.startsWith("\t") || line.trimStart().startsWith("#")) continue
-    if (Regex("^[A-Za-z0-9_-]+:").containsMatchIn(line)) {
-      end = i
-      break
-    }
-  }
-  return lines.subList(start, end).joinToString("\n").trimEnd() + "\n"
-}
-
-
 private val mihomoManagedTopLevelKeys = listOf(
   "tun",
   "iptables",
@@ -587,36 +569,6 @@ private fun sanitizeMihomoUserConfigYaml(yaml: String): String {
   val withoutRuntimeBlock = removeMihomoRuntimeManagedBlock(yaml)
   val withoutDuplicate = removeDuplicateMihomoTopLevelEntries(withoutRuntimeBlock)
   return normalizeMihomoYamlText(removeEmptyMihomoProviderSections(withoutDuplicate))
-}
-
-private fun replaceTopLevelYamlSection(yaml: String, section: String, newSection: String): String {
-  val normalizedYaml = yaml.replace("\r\n", "\n")
-  val cleanedSection = newSection.trimEnd()
-  val lines = normalizedYaml.split("\n")
-  val start = lines.indexOfFirst { it.trim() == "$section:" || it.trim().startsWith("$section: ") }
-  if (start < 0) {
-    if (cleanedSection.isBlank()) return normalizedYaml.trimEnd() + "\n"
-    return normalizedYaml.trimEnd() + "\n\n" + cleanedSection + "\n"
-  }
-  var end = lines.size
-  for (i in start + 1 until lines.size) {
-    val line = lines[i]
-    if (line.isBlank() || line.startsWith(" ") || line.startsWith("\t") || line.trimStart().startsWith("#")) continue
-    if (Regex("^[A-Za-z0-9_-]+:").containsMatchIn(line)) {
-      end = i
-      break
-    }
-  }
-  val before = lines.subList(0, start).joinToString("\n").trimEnd()
-  val after = lines.subList(end, lines.size).joinToString("\n").trimStart('\n')
-  return buildString {
-    if (before.isNotBlank()) append(before).append("\n\n")
-    if (cleanedSection.isNotBlank()) append(cleanedSection).append("\n")
-    if (after.isNotBlank()) {
-      if (isNotEmpty() && !endsWith("\n\n")) append("\n")
-      append(after.trimEnd()).append("\n")
-    }
-  }.ifBlank { "\n" }
 }
 
 private fun appendToYamlSection(sectionText: String, snippet: String): String {
@@ -2367,6 +2319,14 @@ fun MihomoProfileScreen(
   var pendingExpanded by rememberSaveable(profile) { mutableStateOf(false) }
   var mihomoWebPanelChecking by remember(profile) { mutableStateOf(false) }
   var selectedSubscriptionIds by remember(profile) { mutableStateOf(emptySet<String>()) }
+  val yamlWrites = remember(profile, actions) {
+    MihomoYamlWrites(
+      savedText = { yamlDraft.savedText },
+      normalize = { text -> sanitizeMihomoUserConfigYaml(rewriteMihomoExplicitIpv4Conflicts(text, usedVpnIpv4Cidrs)) },
+      write = { text, done -> actions.saveText("$basePath/config", text, done) },
+      onBusy = { yamlSaving = it },
+    )
+  }
 
   fun showSnack(msg: String) {
     scope.launch { snackHost.showSnackbar(msg) }
@@ -2455,44 +2415,36 @@ fun MihomoProfileScreen(
     if (pendingChanges.isEmpty()) pendingExpanded = false
   }
 
-  fun writeYamlConfig(sourceYaml: String, submittedRevision: Long, onResult: (Boolean, String) -> Unit) {
-    val normalizedText = sanitizeMihomoUserConfigYaml(rewriteMihomoExplicitIpv4Conflicts(sourceYaml, usedVpnIpv4Cidrs))
-    yamlSaving = true
-    actions.saveText("$basePath/config", normalizedText) { ok ->
-      yamlSaving = false
-      yamlDraft = yamlDraft.afterSave(submittedRevision, normalizedText, ok)
-      onResult(ok, normalizedText)
-    }
-  }
-
-  fun savePendingChange(change: MihomoPendingChange, notify: Boolean = true) {
-    val submittedDraft = yamlDraft
-    val sourceYaml = change.addProxyToDefaultGroup?.let { proxyName ->
-      addMihomoProxyToDefaultGroup(submittedDraft.text, proxyName)
-    } ?: change.yaml
-    writeYamlConfig(sourceYaml, submittedDraft.revision) { ok, _ ->
-      if (ok) {
-        removePendingChange(change.id)
-        if (notify) showSnack(context.getString(R.string.saved_apply_after_restart))
-      } else {
-        showSnack(context.getString(R.string.save_failed))
+  fun writeYamlConfig(
+    edits: List<MihomoYamlEdit>,
+    submittedRevision: Long,
+    onResult: (MihomoYamlWriteResult.Attempt) -> Unit,
+  ) {
+    if (yamlLoading) return
+    yamlWrites.enqueue(edits) { result ->
+      when (result) {
+        MihomoYamlWriteResult.Conflict -> showSnack(context.getString(R.string.mihomo_yaml_save_conflict))
+        is MihomoYamlWriteResult.Attempt -> {
+          if (result.ok) {
+            yamlDraft = if (edits.any { it is MihomoYamlEdit.Document }) {
+              yamlDraft.afterSave(submittedRevision, result.yaml, true)
+            } else {
+              val sections = edits.filterIsInstance<MihomoYamlEdit.Sections>().flatMap { it.keys }.toSet()
+              yamlDraft.afterSectionSave(result.yaml, sections)
+            }
+          }
+          onResult(result)
+        }
       }
     }
   }
 
-  fun saveAllPendingChanges() {
-    if (pendingChanges.isEmpty()) return
-    val submittedDraft = yamlDraft
-    var mergedYaml = submittedDraft.text
-    pendingChanges.forEach { change ->
-      mergedYaml = change.addProxyToDefaultGroup?.let { proxyName ->
-        addMihomoProxyToDefaultGroup(mergedYaml, proxyName)
-      } ?: change.yaml
-    }
-    writeYamlConfig(mergedYaml, submittedDraft.revision) { ok, _ ->
-      if (ok) {
-        pendingChanges = emptyList()
-        pendingExpanded = false
+  fun applyPendingChanges(changes: List<MihomoPendingChange>) {
+    if (changes.isEmpty() || yamlSaving) return
+    writeYamlConfig(changes.map { it.edit }, yamlDraft.revision) { result ->
+      if (result.ok) {
+        pendingChanges = pendingChanges.filterNot { current -> changes.any { it === current } }
+        if (pendingChanges.isEmpty()) pendingExpanded = false
         showSnack(context.getString(R.string.saved_apply_after_restart))
       } else {
         showSnack(context.getString(R.string.save_failed))
@@ -2500,27 +2452,30 @@ fun MihomoProfileScreen(
     }
   }
 
-  fun saveYaml(
-    newText: String,
+  fun saveYamlEdit(
+    edit: MihomoYamlEdit,
     notify: Boolean = true,
     afterSuccess: (() -> Unit)? = null,
     failureDetail: String? = null,
   ) {
-    // The tab may already have transformed the displayed draft (e.g. dashboard fixes).
-    writeYamlConfig(newText, displayedYamlDraft.revision) { ok, normalizedText ->
-      if (ok) {
-        pendingChanges = pendingChanges.filter { it.yaml.trimEnd() != normalizedText.trimEnd() }
+    val id = when (edit) {
+      is MihomoYamlEdit.Document -> "save-failed-document"
+      is MihomoYamlEdit.Sections -> "save-failed-${edit.keys.sorted().joinToString(",")}"
+    }
+    writeYamlConfig(listOf(edit), displayedYamlDraft.revision) { result ->
+      if (result.ok) {
+        removePendingChange(id)
         afterSuccess?.invoke()
         if (notify) showSnack(context.getString(R.string.saved_apply_after_restart))
       } else {
         val detail = failureDetail ?: context.getString(R.string.mihomo_save_failed_unknown_reason)
         queuePendingChange(
           MihomoPendingChange(
-            id = "save-failed-${normalizedText.hashCode()}",
+            id = id,
             title = context.getString(R.string.mihomo_pending_save_failed_title),
             message = context.getString(R.string.mihomo_pending_save_failed_desc),
             detail = detail,
-            yaml = normalizedText,
+            edit = edit.retryAgainst(result.basedOn),
           )
         )
         showSnack(context.getString(R.string.save_failed))
@@ -2650,7 +2605,8 @@ fun MihomoProfileScreen(
       }
     }
 
-    when (selectedTab) {
+    // Do not let an editor autosave from the placeholder before config.yaml loads.
+    if (!yamlLoading || selectedTab == 0 || selectedTab == 8 || selectedTab == 9) when (selectedTab) {
       0 -> MihomoGeneralTab(
         profile = profile,
         tunText = tunText,
@@ -2670,8 +2626,8 @@ fun MihomoProfileScreen(
         profile = profile,
         yamlText = yamlText,
         usedControllerPorts = usedMihomoControllerPorts,
-        onSaveYaml = { updated ->
-          saveYaml(updated, afterSuccess = {
+        onSaveYaml = { edit ->
+          saveYamlEdit(edit, afterSuccess = {
             actions.clearMihomoProfileUi(profile)
           })
         },
@@ -2684,8 +2640,8 @@ fun MihomoProfileScreen(
         saving = yamlSaving,
         hasChanges = displayedYamlDraft.hasChanges,
         onSaveYaml = { updated, failureDetail, clearUiAfterSave ->
-          saveYaml(
-            updated,
+          saveYamlEdit(
+            MihomoYamlEdit.Document(updated, displayedYamlDraft.savedText),
             failureDetail = failureDetail,
             afterSuccess = if (clearUiAfterSave) { { actions.clearMihomoProfileUi(profile) } } else null,
           )
@@ -2701,35 +2657,34 @@ fun MihomoProfileScreen(
         section = "dns",
         yamlText = yamlText,
         defaultText = mihomoDefaultDnsSection(),
-        onSaveYaml = { updated -> saveYaml(updated, notify = false) },
+        onSaveYaml = { edit -> saveYamlEdit(edit, notify = false) },
       )
       4 -> MihomoProxiesBuilderTab(
         yamlText = yamlText,
-        onSaveYaml = { updated -> saveYaml(updated, notify = false) },
-        onQueuePendingChange = { proxyName, pendingYaml ->
+        onSaveYaml = { edit -> saveYamlEdit(edit, notify = false) },
+        onQueuePendingChange = { proxyName ->
           queuePendingChange(
             MihomoPendingChange(
               id = "mihomo-proxy-group-$proxyName",
               title = context.getString(R.string.mihomo_pending_add_proxy_group_title),
               message = context.getString(R.string.mihomo_pending_add_proxy_group_desc, proxyName),
               detail = "Proxy",
-              yaml = pendingYaml,
-              addProxyToDefaultGroup = proxyName,
+              edit = MihomoYamlEdit.Sections(setOf("proxy-groups")) { addMihomoProxyToDefaultGroup(it, proxyName) },
             )
           )
         },
       )
       5 -> MihomoGroupsBuilderTab(
         yamlText = yamlText,
-        onSaveYaml = { updated -> saveYaml(updated, notify = false) },
+        onSaveYaml = { edit -> saveYamlEdit(edit, notify = false) },
       )
       6 -> MihomoRulesBuilderTab(
         yamlText = yamlText,
-        onSaveYaml = { updated -> saveYaml(updated, notify = false) },
+        onSaveYaml = { edit -> saveYamlEdit(edit, notify = false) },
       )
       7 -> MihomoProvidersBuilderTab(
         yamlText = yamlText,
-        onSaveYaml = { updated -> saveYaml(updated, notify = false) },
+        onSaveYaml = { edit -> saveYamlEdit(edit, notify = false) },
       )
       8 -> MihomoProfileSubscriptionsTab(
         selectedIds = selectedSubscriptionIds,
@@ -2767,7 +2722,7 @@ fun MihomoProfileScreen(
       }
       else -> MihomoAdvancedCompatibilityTab(
         yamlText = yamlText,
-        onSaveYaml = { updated -> saveYaml(updated, notify = false) },
+        onSaveYaml = { edit -> saveYamlEdit(edit, notify = false) },
       )
     }
 
@@ -2786,9 +2741,9 @@ fun MihomoProfileScreen(
       compact = compact,
       saving = yamlSaving,
       onToggle = { pendingExpanded = !pendingExpanded },
-      onApply = { change -> savePendingChange(change) },
+      onApply = { change -> applyPendingChanges(listOf(change)) },
       onDiscard = { change -> removePendingChange(change.id) },
-      onApplyAll = { saveAllPendingChanges() },
+      onApplyAll = { applyPendingChanges(pendingChanges) },
       onDiscardAll = { pendingChanges = emptyList(); pendingExpanded = false },
     )
   }
@@ -3383,7 +3338,7 @@ private fun MihomoDashboardTab(
   profile: String,
   yamlText: String,
   usedControllerPorts: Set<Int>,
-  onSaveYaml: (String) -> Unit,
+  onSaveYaml: (MihomoYamlEdit.Sections) -> Unit,
 ) {
   val desiredExternalUiPath = remember(profile) { defaultMihomoExternalUiPath(profile) }
   val currentUrl = remember(yamlText, profile) { extractTopLevelScalar(yamlText, "external-ui-url") }
@@ -3395,10 +3350,10 @@ private fun MihomoDashboardTab(
   }
   val initialSecret = remember(yamlText, profile) { extractTopLevelScalar(yamlText, "secret") }
   val initialDashboardUrl = remember(currentUrl) { currentUrl.ifBlank { mihomoDashboardPresets.first().url } }
-  var controller by remember(yamlText, profile, initialController) { mutableStateOf(initialController) }
-  var secret by remember(yamlText, profile) { mutableStateOf(initialSecret) }
-  var selectedPreset by remember(yamlText, profile) { mutableStateOf(initialPreset) }
-  var customUrl by remember(yamlText, profile) { mutableStateOf(if (initialPreset == null) currentUrl else "") }
+  var controller by remember(profile, initialController) { mutableStateOf(initialController) }
+  var secret by remember(profile, initialSecret) { mutableStateOf(initialSecret) }
+  var selectedPreset by remember(profile, currentUrl) { mutableStateOf(initialPreset) }
+  var customUrl by remember(profile, currentUrl) { mutableStateOf(if (initialPreset == null) currentUrl else "") }
   var presetMenuExpanded by remember { mutableStateOf(false) }
   val customTitle = stringResource(R.string.mihomo_dashboard_custom)
   val selectedTitle = selectedPreset?.title ?: customTitle
@@ -3408,17 +3363,6 @@ private fun MihomoDashboardTab(
   val controllerPortConflict = controllerPort != null && controllerPort in usedControllerPorts
   val controllerValid = controllerPort != null && !controllerPortConflict
   val normalizedFinalDashboardUrl = finalDashboardUrl.ifBlank { mihomoDashboardPresets.first().url }
-  val dashboardYaml = remember(yamlText, finalController, secret, normalizedFinalDashboardUrl, desiredExternalUiPath) {
-    replaceTopLevelScalars(
-      yamlText,
-      linkedMapOf(
-        "external-controller" to finalController,
-        "secret" to yamlQuote(secret),
-        "external-ui" to yamlQuote(desiredExternalUiPath),
-        "external-ui-url" to yamlQuote(normalizedFinalDashboardUrl),
-      ),
-    )
-  }
   val hasChanges =
     finalController != currentController ||
       secret != initialSecret ||
@@ -3514,7 +3458,13 @@ private fun MihomoDashboardTab(
 
       Button(
         onClick = {
-          onSaveYaml(dashboardYaml)
+          val changes = linkedMapOf(
+            "external-controller" to finalController,
+            "secret" to yamlQuote(secret),
+            "external-ui" to yamlQuote(desiredExternalUiPath),
+            "external-ui-url" to yamlQuote(normalizedFinalDashboardUrl),
+          )
+          onSaveYaml(MihomoYamlEdit.Sections(changes.keys) { replaceTopLevelScalars(it, changes) })
         },
         enabled = controllerValid && hasChanges,
         modifier = Modifier.fillMaxWidth(),
@@ -3531,8 +3481,8 @@ private fun MihomoDashboardTab(
 @Composable
 private fun MihomoProxiesBuilderTab(
   yamlText: String,
-  onSaveYaml: (String) -> Unit,
-  onQueuePendingChange: (String, String) -> Unit,
+  onSaveYaml: (MihomoYamlEdit.Sections) -> Unit,
+  onQueuePendingChange: (String) -> Unit,
 ) {
   val sectionText = remember(yamlText) { extractTopLevelYamlSection(yamlText, "proxies") }
   var blocks by remember(sectionText) { mutableStateOf(parseYamlListBlocks(sectionText).map { it.raw }) }
@@ -3541,11 +3491,8 @@ private fun MihomoProxiesBuilderTab(
   var lastSavedSection by remember(sectionText) { mutableStateOf(sectionText.trimEnd()) }
   val parsed = remember(blocks) { parseYamlListBlocks(buildYamlListSection("proxies", blocks)) }
   val serializedSection = remember(blocks) { buildYamlListSection("proxies", blocks).trimEnd() }
-  val currentYamlWithProxiesSnapshot = remember(yamlText, blocks) {
-    replaceTopLevelYamlSection(yamlText, "proxies", buildYamlListSection("proxies", blocks))
-  }
-  val defaultGroupProxyNames = remember(currentYamlWithProxiesSnapshot) {
-    parseYamlListBlocks(extractTopLevelYamlSection(currentYamlWithProxiesSnapshot, "proxy-groups"))
+  val defaultGroupProxyNames = remember(yamlText) {
+    parseYamlListBlocks(extractTopLevelYamlSection(yamlText, "proxy-groups"))
       .map { readMihomoGroupDraft(it.raw) }
       .firstOrNull { it.name == "Proxy" }
       ?.proxies
@@ -3553,12 +3500,10 @@ private fun MihomoProxiesBuilderTab(
       .orEmpty()
   }
 
-  fun currentYamlWithProxies(): String = currentYamlWithProxiesSnapshot
-
   LaunchedEffect(serializedSection) {
     if (serializedSection == lastSavedSection.trimEnd()) return@LaunchedEffect
     delay(MIHOMO_AUTOSAVE_DELAY_MS)
-    onSaveYaml(currentYamlWithProxies())
+    onSaveYaml(mihomoYamlSection("proxies", serializedSection))
     lastSavedSection = serializedSection
   }
 
@@ -3569,10 +3514,7 @@ private fun MihomoProxiesBuilderTab(
         val newBlocks = blocks + presetYaml
         val proxyName = readMihomoBlockScalar(presetYaml, "name")
           .ifBlank { parseYamlListBlocks("proxies:\n$presetYaml").firstOrNull()?.name.orEmpty() }
-        val withProxy = replaceTopLevelYamlSection(yamlText, "proxies", buildYamlListSection("proxies", newBlocks))
-        if (proxyName.isNotBlank()) {
-          onQueuePendingChange(proxyName, addMihomoProxyToDefaultGroup(withProxy, proxyName))
-        }
+        if (proxyName.isNotBlank()) onQueuePendingChange(proxyName)
         blocks = newBlocks
         showAdd = false
       },
@@ -3646,7 +3588,9 @@ private fun MihomoProxiesBuilderTab(
             extraActionLabel = if (item.name.isNotBlank() && item.name != "Unnamed" && item.name !in defaultGroupProxyNames) stringResource(R.string.mihomo_add_to_proxy_group) else null,
             onExtraAction = if (item.name.isNotBlank() && item.name != "Unnamed" && item.name !in defaultGroupProxyNames) {
               {
-                onSaveYaml(addMihomoProxyToDefaultGroup(currentYamlWithProxies(), item.name))
+                onSaveYaml(MihomoYamlEdit.Sections(setOf("proxies", "proxy-groups")) { latest ->
+                  addMihomoProxyToDefaultGroup(replaceTopLevelYamlSection(latest, "proxies", serializedSection), item.name)
+                })
                 lastSavedSection = serializedSection
               }
             } else null,
@@ -3860,7 +3804,7 @@ private fun MihomoAddProxyDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit)
 }
 
 @Composable
-private fun MihomoGroupsBuilderTab(yamlText: String, onSaveYaml: (String) -> Unit) {
+private fun MihomoGroupsBuilderTab(yamlText: String, onSaveYaml: (MihomoYamlEdit.Sections) -> Unit) {
   val sectionText = remember(yamlText) { extractTopLevelYamlSection(yamlText, "proxy-groups") }
   val policyNames = remember(yamlText) { mihomoGroupPolicyNamesFromYaml(yamlText) }
   val providerNames = remember(yamlText) { proxyProviderNamesFromYaml(yamlText) }
@@ -3874,7 +3818,7 @@ private fun MihomoGroupsBuilderTab(yamlText: String, onSaveYaml: (String) -> Uni
   LaunchedEffect(serializedSection) {
     if (serializedSection == lastSavedSection.trimEnd()) return@LaunchedEffect
     delay(MIHOMO_AUTOSAVE_DELAY_MS)
-    onSaveYaml(replaceTopLevelYamlSection(yamlText, "proxy-groups", buildYamlListSection("proxy-groups", blocks)))
+    onSaveYaml(mihomoYamlSection("proxy-groups", serializedSection))
     lastSavedSection = serializedSection
   }
 
@@ -4271,7 +4215,7 @@ private fun MihomoEditGroupDialog(initialRaw: String, policyNames: List<String>,
 
 
 @Composable
-private fun MihomoRulesBuilderTab(yamlText: String, onSaveYaml: (String) -> Unit) {
+private fun MihomoRulesBuilderTab(yamlText: String, onSaveYaml: (MihomoYamlEdit.Sections) -> Unit) {
   val sectionText = remember(yamlText) { extractTopLevelYamlSection(yamlText, "rules") }
   var rules by remember(sectionText) {
     mutableStateOf(sectionText.lines().drop(1).map { it.trim() }.filter { it.startsWith("- ") }.map { it.removePrefix("- ").trim() })
@@ -4284,7 +4228,7 @@ private fun MihomoRulesBuilderTab(yamlText: String, onSaveYaml: (String) -> Unit
   LaunchedEffect(serializedSection) {
     if (serializedSection.trimEnd() == lastSavedSection.trimEnd()) return@LaunchedEffect
     delay(MIHOMO_AUTOSAVE_DELAY_MS)
-    onSaveYaml(replaceTopLevelYamlSection(yamlText, "rules", serializedSection))
+    onSaveYaml(mihomoYamlSection("rules", serializedSection))
     lastSavedSection = serializedSection.trimEnd()
   }
 
@@ -4387,7 +4331,7 @@ private fun MihomoAddRuleDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) 
 }
 
 @Composable
-private fun MihomoProvidersBuilderTab(yamlText: String, onSaveYaml: (String) -> Unit) {
+private fun MihomoProvidersBuilderTab(yamlText: String, onSaveYaml: (MihomoYamlEdit.Sections) -> Unit) {
   val initialProxySection = remember(yamlText) { extractTopLevelYamlSection(yamlText, "proxy-providers") }
   val initialRuleSection = remember(yamlText) { extractTopLevelYamlSection(yamlText, "rule-providers") }
   var proxyBlocks by remember(initialProxySection) { mutableStateOf(parseProviderBlocks(initialProxySection).map { it.raw }) }
@@ -4404,10 +4348,15 @@ private fun MihomoProvidersBuilderTab(yamlText: String, onSaveYaml: (String) -> 
   val serializedRuleSection = remember(ruleBlocks) { buildProviderSection("rule-providers", ruleBlocks).trimEnd() }
 
   LaunchedEffect(serializedProxySection, serializedRuleSection) {
-    if (serializedProxySection == lastSavedProxySection.trimEnd() && serializedRuleSection == lastSavedRuleSection.trimEnd()) return@LaunchedEffect
+    val changes = buildMap {
+      if (serializedProxySection != lastSavedProxySection) put("proxy-providers", serializedProxySection)
+      if (serializedRuleSection != lastSavedRuleSection) put("rule-providers", serializedRuleSection)
+    }
+    if (changes.isEmpty()) return@LaunchedEffect
     delay(MIHOMO_AUTOSAVE_DELAY_MS)
-    val withProxy = replaceTopLevelYamlSection(yamlText, "proxy-providers", buildProviderSection("proxy-providers", proxyBlocks))
-    onSaveYaml(replaceTopLevelYamlSection(withProxy, "rule-providers", buildProviderSection("rule-providers", ruleBlocks)))
+    onSaveYaml(MihomoYamlEdit.Sections(changes.keys) { latest ->
+      changes.entries.fold(latest) { yaml, (key, content) -> replaceTopLevelYamlSection(yaml, key, content) }
+    })
     lastSavedProxySection = serializedProxySection
     lastSavedRuleSection = serializedRuleSection
   }
@@ -5400,38 +5349,29 @@ private fun MihomoRawSectionEditorTab(
   section: String,
   yamlText: String,
   defaultText: String,
-  onSaveYaml: (String) -> Unit,
+  onSaveYaml: (MihomoYamlEdit.Sections) -> Unit,
 ) {
-  // Keep the editor's own text alive across autosaves: keying it on yamlText
-  // discarded the local state right after every save and dropped IME focus.
-  var text by remember(section) {
+  val savedSection = remember(yamlText, section) {
     val extracted = extractTopLevelYamlSection(yamlText, section).trimEnd()
-    mutableStateOf(if (extracted == "$section:") "" else extracted)
+    extracted.takeUnless { it == "$section:" }.orEmpty()
   }
-  var lastSaved by remember(section) {
-    val extracted = extractTopLevelYamlSection(yamlText, section).trimEnd()
-    mutableStateOf(if (extracted == "$section:") "" else extracted)
-  }
-  LaunchedEffect(yamlText, section) {
-    val extracted = extractTopLevelYamlSection(yamlText, section).trimEnd().let {
-      if (it == "$section:") "" else it
+  // An acknowledgement or another editor's save must not replace newer input.
+  var text by remember(section) { mutableStateOf(savedSection) }
+  var observedSection by remember(section) { mutableStateOf(savedSection) }
+  var lastSubmitted by remember(section) { mutableStateOf(savedSection) }
+  LaunchedEffect(savedSection) {
+    if (text.trimEnd() == observedSection && observedSection == lastSubmitted) {
+      text = savedSection
+      lastSubmitted = savedSection
     }
-    if (extracted != lastSaved) {
-      text = extracted
-      lastSaved = extracted
-    }
+    observedSection = savedSection
   }
   LaunchedEffect(text) {
-    if (text.trimEnd() == lastSaved.trimEnd()) return@LaunchedEffect
-    delay(MIHOMO_AUTOSAVE_DELAY_MS)
     val cleaned = text.trimEnd()
-    val updated = if (cleaned.isBlank() || cleaned == "$section:") {
-      replaceTopLevelYamlSection(yamlText, section, "")
-    } else {
-      replaceTopLevelYamlSection(yamlText, section, cleaned + "\n")
-    }
-    onSaveYaml(updated)
-    lastSaved = cleaned
+    if (cleaned == lastSubmitted) return@LaunchedEffect
+    delay(MIHOMO_AUTOSAVE_DELAY_MS)
+    onSaveYaml(mihomoYamlSection(section, cleaned.takeUnless { it == "$section:" }.orEmpty()))
+    lastSubmitted = cleaned
   }
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f)),
@@ -5456,7 +5396,7 @@ private fun MihomoRawSectionEditorTab(
 }
 
 @Composable
-private fun MihomoAdvancedCompatibilityTab(yamlText: String, onSaveYaml: (String) -> Unit) {
+private fun MihomoAdvancedCompatibilityTab(yamlText: String, onSaveYaml: (MihomoYamlEdit.Sections) -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f)),

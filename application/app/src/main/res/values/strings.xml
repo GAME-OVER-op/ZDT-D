@@ -1654,6 +1654,7 @@ Protection does not work in hotspot mode. If hotspot is enabled and sing-box is 
     <string name="mihomo_pending_apply">Save changes</string>
     <string name="mihomo_pending_discard">Cancel</string>
     <string name="mihomo_pending_save_failed_title">Config was not saved</string>
+    <string name="mihomo_yaml_save_conflict">This change conflicts with the current config. Review the YAML before saving again.</string>
     <string name="mihomo_yaml_dashboard_fix_title">Dashboard fields need to be fixed before saving</string>
     <string name="mihomo_yaml_fix_controller">Controller will be changed to: %1$s</string>
     <string name="mihomo_yaml_fix_external_ui">external-ui will be changed to the profile UI path: %1$s</string>

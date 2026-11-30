@@ -1647,6 +1647,7 @@ APatch: 10700+</string>
     <string name="mihomo_field_ip_version">IP version</string>
     <string name="mihomo_field_proxy_name">Переопределение имени proxy</string>
     <string name="mihomo_pending_title">Несохранённые изменения</string>
+    <string name="mihomo_yaml_save_conflict">Правка конфликтует с текущей конфигурацией. Проверьте YAML и повторите сохранение.</string>
     <string name="mihomo_pending_button_desc">Показать несохранённые изменения</string>
     <string name="mihomo_pending_count">Ожидают сохранения: %1$d</string>
     <string name="mihomo_pending_apply_all">Сохранить все</string>

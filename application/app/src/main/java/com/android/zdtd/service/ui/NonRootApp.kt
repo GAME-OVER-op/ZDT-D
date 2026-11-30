@@ -936,7 +936,7 @@ private fun NonRootWideHomeScreen(
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Column(
-      modifier = Modifier.weight(0.44f).fillMaxHeight(),
+      modifier = Modifier.weight(0.44f).fillMaxHeight().verticalScroll(rememberScrollState()),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1009,23 +1009,18 @@ private fun NonRootWideHomeScreen(
         }
       }
 
-      Box(
-        modifier = Modifier.weight(1f),
-        contentAlignment = Alignment.Center,
-      ) {
-        AnimatedPowerDial(
-          visualState = visualState,
-          busy = busy,
-          accent = accent,
-          size = 166.dp,
-          enabled = true,
-          contentDescription = actionText,
-          onClick = {
-            if (vpnState == NonRootVpnState.RUNNING || vpnState == NonRootVpnState.STARTING) onVpnStop()
-            else onVpnStart()
-          },
-        )
-      }
+      AnimatedPowerDial(
+        visualState = visualState,
+        busy = busy,
+        accent = accent,
+        size = 166.dp,
+        enabled = true,
+        contentDescription = actionText,
+        onClick = {
+          if (vpnState == NonRootVpnState.RUNNING || vpnState == NonRootVpnState.STARTING) onVpnStop()
+          else onVpnStart()
+        },
+      )
 
       NonRootServiceStateCard(
         vpnState = vpnState,
@@ -3136,4 +3131,3 @@ internal fun Modifier.nonRootFocusHighlight(
       shape = shape,
     )
 }
-

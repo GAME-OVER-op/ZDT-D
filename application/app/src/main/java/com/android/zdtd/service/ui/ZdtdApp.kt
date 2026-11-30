@@ -65,6 +65,8 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -1111,6 +1113,55 @@ private fun parentAppsRoute(route: AppsRoute): AppsRoute = when (route) {
   is AppsRoute.Profile -> AppsRoute.Program(route.programId)
 }
 
+internal val RootAppsRouteSaver = listSaver<AppsRoute, String>(
+  save = { route ->
+    when (route) {
+      AppsRoute.List -> listOf("list")
+      AppsRoute.AnalysisTools -> listOf("analysis-tools")
+      AppsRoute.OptionalTools -> listOf("optional-tools")
+      AppsRoute.VpsServers -> listOf("vps-servers")
+      is AppsRoute.VpsServer -> listOf("vps-server", route.serverId)
+      // Composing the terminal opens a connection; return to the server details instead.
+      is AppsRoute.VpsTerminal -> listOf("vps-server", route.serverId)
+      is AppsRoute.VpsService -> listOf("vps-service", route.serverId, route.serviceId)
+      is AppsRoute.VpsProfile -> listOf("vps-profile", route.serverId, route.serviceId, route.profileId)
+      AppsRoute.ConstructionStudio -> listOf("construction-studio")
+      AppsRoute.DpiDetector -> listOf("dpi-detector")
+      AppsRoute.NfqwsTester -> listOf("nfqws-tester")
+      AppsRoute.Subscriptions -> listOf("subscriptions")
+      is AppsRoute.Program -> listOf("program", route.programId)
+      is AppsRoute.Profile -> listOf("profile", route.programId, route.profile)
+    }
+  },
+  restore = { saved ->
+    if (saved.any { it.isBlank() }) null else when (saved.size) {
+      1 -> when (saved[0]) {
+        "list" -> AppsRoute.List
+        "analysis-tools" -> AppsRoute.AnalysisTools
+        "optional-tools" -> AppsRoute.OptionalTools
+        "vps-servers" -> AppsRoute.VpsServers
+        "construction-studio" -> AppsRoute.ConstructionStudio
+        "dpi-detector" -> AppsRoute.DpiDetector
+        "nfqws-tester" -> AppsRoute.NfqwsTester
+        "subscriptions" -> AppsRoute.Subscriptions
+        else -> null
+      }
+      2 -> when (saved[0]) {
+        "vps-server" -> AppsRoute.VpsServer(saved[1])
+        "program" -> AppsRoute.Program(saved[1])
+        else -> null
+      }
+      3 -> when (saved[0]) {
+        "vps-service" -> AppsRoute.VpsService(saved[1], saved[2])
+        "profile" -> AppsRoute.Profile(saved[1], saved[2])
+        else -> null
+      }
+      4 -> if (saved[0] == "vps-profile") AppsRoute.VpsProfile(saved[1], saved[2], saved[3]) else null
+      else -> null
+    }
+  },
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainShell(
@@ -1122,13 +1173,13 @@ private fun MainShell(
   programUpdatesFlow: StateFlow<ProgramUpdatesUiState>,
   actions: ZdtdActions,
 ) {
-  var tab by remember { mutableStateOf(Tab.HOME) }
-  var appsRoute by remember { mutableStateOf<AppsRoute>(AppsRoute.List) }
+  var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+  var appsRoute by rememberSaveable(stateSaver = RootAppsRouteSaver) { mutableStateOf<AppsRoute>(AppsRoute.List) }
   var showLogs by remember { mutableStateOf(false) }
   var showBackup by remember { mutableStateOf(false) }
   var showDeleteModule by remember { mutableStateOf(false) }
   var showDeleteModuleNext by remember { mutableStateOf(false) }
-  var showSettings by remember { mutableStateOf(false) }
+  var showSettings by rememberSaveable { mutableStateOf(false) }
   var settingsCloseRequested by remember { mutableStateOf(false) }
   var programLogsTarget by remember { mutableStateOf<ProgramLogTarget?>(null) }
   var showWorldMapPrompt by remember { mutableStateOf(false) }
@@ -1806,8 +1857,8 @@ private fun MainShell(
         RootSettingsScreen(
           appUpdate = appUpdate,
           actions = actions,
-          showBackButton = false,
-          topContentPadding = settingsTopReserve,
+          showBackButton = landscapeControl,
+          topContentPadding = if (landscapeControl) 0.dp else settingsTopReserve,
           loading = !settingsContentReady,
           onDismiss = { dismissSettings() },
           onDeleteModule = { dismissSettings { showDeleteModule = true } },
@@ -2312,7 +2363,7 @@ private fun FloatingTopBarCard(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             if (canGoBack) {
-              Spacer(Modifier.size(46.dp))
+              Spacer(Modifier.size(48.dp))
             }
             SeasonalAppTitle(
               title = title,
@@ -2347,7 +2398,7 @@ private fun FloatingTopBarCard(
           modifier = Modifier
             .align(Alignment.CenterStart)
             .padding(start = if (settingsActive) 6.dp else 2.dp)
-            .size(46.dp)
+            .size(48.dp)
             .alpha(if (settingsActive) backAlpha else if (canGoBack) 1f else 0f),
           enabled = canGoBack || settingsActive,
           onClick = onBack,
@@ -2721,7 +2772,8 @@ private fun RootSettingsScreen(
     topContentPadding = topContentPadding,
     contentFillsHeight = true,
   ) {
-    content()
+    // Restore the Settings screen, not pending confirmations saved by its content.
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null, content = content)
   }
 }
 
@@ -3003,63 +3055,69 @@ private fun TabBody(
     keyboardController?.hide()
   }
 
-  AnimatedContent(
-    targetState = tab,
-    transitionSpec = {
-      // Keep root navigation visually consistent with the non-root shell.
-      // The selected section glides in from its logical side while the old
-      // section glides away, with a short fade and no depth/scale distortion.
-      val forward = targetState.ordinal > initialState.ordinal
-      val enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { width ->
-        if (forward) width / 6 else -width / 6
-      }
-      val exit = fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { width ->
-        if (forward) -width / 6 else width / 6
-      }
-      (enter togetherWith exit).using(SizeTransform(clip = false))
-    },
-    label = "rootTabTransition",
-  ) { currentTab ->
-    stateHolder.SaveableStateProvider(currentTab.name) {
-      Box(Modifier.fillMaxSize()) {
-        when (currentTab) {
-          Tab.HOME -> HomeScreen(
-            uiStateFlow = uiStateFlow,
-            actions = actions,
-            topContentPadding = topContentPadding,
-            bottomContentPadding = bottomContentPadding,
-          )
-          Tab.STATS -> StatsScreen(uiStateFlow = uiStateFlow, actions = actions, topContentPadding = topContentPadding, bottomContentPadding = bottomContentPadding)
-          Tab.SUPPORT -> SupportScreen(
-            topContentPadding = topContentPadding,
-            bottomContentPadding = bottomContentPadding,
-          )
-          Tab.APPS -> AppsHost(
-            uiStateFlow = uiStateFlow,
-            route = appsRoute,
-            onOpenAppsList = onOpenAppsList,
-            onOpenProgram = onOpenProgram,
-            onOpenProfile = onOpenProfile,
-            onOpenAnalysisTools = onOpenAnalysisTools,
-            onOpenOptionalTools = onOpenOptionalTools,
-            onOpenVpsServers = onOpenVpsServers,
-            onOpenVpsServer = onOpenVpsServer,
-            onOpenVpsTerminal = onOpenVpsTerminal,
-            onOpenVpsService = onOpenVpsService,
-            onOpenVpsProfile = onOpenVpsProfile,
-            onOpenConstructionStudio = onOpenConstructionStudio,
-            onOpenDpiDetector = onOpenDpiDetector,
-            onOpenNfqwsTester = onOpenNfqwsTester,
-            onOpenSubscriptions = onOpenSubscriptions,
-            actions = actions,
-            snackHost = snackHost,
-            tproxyEnabled = tproxyEnabled,
-            landscapeControl = landscapeControl,
-            topContentPadding = topContentPadding,
-            bottomContentPadding = bottomContentPadding,
-            appsEntryFocusRequester = appsEntryFocusRequester,
-            appsNavFocusRequester = appsNavFocusRequester,
-          )
+  CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+    // Keep Apps state across in-app tab changes, but don't restore confirmations
+    // such as VPS reboot when restoring a route after activity recreation.
+    val appsStateHolder = rememberSaveableStateHolder()
+    AnimatedContent(
+      targetState = tab,
+      transitionSpec = {
+        // Keep root navigation visually consistent with the non-root shell.
+        // The selected section glides in from its logical side while the old
+        // section glides away, with a short fade and no depth/scale distortion.
+        val forward = targetState.ordinal > initialState.ordinal
+        val enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { width ->
+          if (forward) width / 6 else -width / 6
+        }
+        val exit = fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { width ->
+          if (forward) -width / 6 else width / 6
+        }
+        (enter togetherWith exit).using(SizeTransform(clip = false))
+      },
+      label = "rootTabTransition",
+    ) { currentTab ->
+      val tabStateHolder = if (currentTab == Tab.APPS) appsStateHolder else stateHolder
+      tabStateHolder.SaveableStateProvider(currentTab.name) {
+        Box(Modifier.fillMaxSize()) {
+          when (currentTab) {
+            Tab.HOME -> HomeScreen(
+              uiStateFlow = uiStateFlow,
+              actions = actions,
+              topContentPadding = topContentPadding,
+              bottomContentPadding = bottomContentPadding,
+            )
+            Tab.STATS -> StatsScreen(uiStateFlow = uiStateFlow, actions = actions, topContentPadding = topContentPadding, bottomContentPadding = bottomContentPadding)
+            Tab.SUPPORT -> SupportScreen(
+              topContentPadding = topContentPadding,
+              bottomContentPadding = bottomContentPadding,
+            )
+            Tab.APPS -> AppsHost(
+              uiStateFlow = uiStateFlow,
+              route = appsRoute,
+              onOpenAppsList = onOpenAppsList,
+              onOpenProgram = onOpenProgram,
+              onOpenProfile = onOpenProfile,
+              onOpenAnalysisTools = onOpenAnalysisTools,
+              onOpenOptionalTools = onOpenOptionalTools,
+              onOpenVpsServers = onOpenVpsServers,
+              onOpenVpsServer = onOpenVpsServer,
+              onOpenVpsTerminal = onOpenVpsTerminal,
+              onOpenVpsService = onOpenVpsService,
+              onOpenVpsProfile = onOpenVpsProfile,
+              onOpenConstructionStudio = onOpenConstructionStudio,
+              onOpenDpiDetector = onOpenDpiDetector,
+              onOpenNfqwsTester = onOpenNfqwsTester,
+              onOpenSubscriptions = onOpenSubscriptions,
+              actions = actions,
+              snackHost = snackHost,
+              tproxyEnabled = tproxyEnabled,
+              landscapeControl = landscapeControl,
+              topContentPadding = topContentPadding,
+              bottomContentPadding = bottomContentPadding,
+              appsEntryFocusRequester = appsEntryFocusRequester,
+              appsNavFocusRequester = appsNavFocusRequester,
+            )
+          }
         }
       }
     }

@@ -320,6 +320,7 @@ private fun ServiceHeroCard(
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .then(if (fillHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
           .padding(
             horizontal = if (compact) 12.dp else 18.dp,
             vertical = if (compact) 13.dp else 18.dp,

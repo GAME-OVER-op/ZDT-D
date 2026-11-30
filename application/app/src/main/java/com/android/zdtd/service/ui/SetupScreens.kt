@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -175,15 +176,17 @@ fun WelcomeScreen(
   featuresBodyRes: Int = R.string.setup_features_body,
   notesBodyRes: Int = R.string.setup_notes_body,
   requireArm64: Boolean = true,
+  warningTitleRes: Int? = null,
 ) {
   val architectureOk = remember(requireArm64) { !requireArm64 || isArm64OnlySupported() }
   val compact = rememberIsCompactWidth()
-  val tablet = rememberIsTabletLayout()
-  val shortSetupHeight = rememberIsShortHeight()
   val screenPadding = rememberAdaptiveScreenPadding()
+  val welcomeBody = stringResource(welcomeBodyRes)
+  val warningTitle = warningTitleRes?.let { stringResource(it) }
+  val heroBody = if (warningTitle == null) welcomeBody else null
 
   SetupScaffold { padding ->
-    Box(
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
         .padding(padding)
@@ -203,7 +206,8 @@ fun WelcomeScreen(
           ),
       )
 
-      if (tablet) {
+      val shortSetupHeight = maxHeight < 700.dp
+      if (useTwoPaneSetupLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale)) {
         Row(
           modifier = Modifier
             .align(Alignment.Center)
@@ -218,7 +222,7 @@ fun WelcomeScreen(
         ) {
           ModernSetupHeroCard(
             title = stringResource(R.string.setup_welcome_title),
-            body = stringResource(welcomeBodyRes),
+            body = heroBody,
             accent = MaterialTheme.colorScheme.primary,
             pose = SetupMascotPose.WELCOME,
             compact = false,
@@ -238,6 +242,14 @@ fun WelcomeScreen(
               accent = MaterialTheme.colorScheme.primary,
               modifier = Modifier.weight(1f),
             ) {
+              if (warningTitle != null) {
+                InstallerNoticeCard(
+                  title = warningTitle,
+                  text = welcomeBody,
+                  accent = MaterialTheme.colorScheme.tertiary,
+                  dense = true,
+                )
+              }
               ModernSetupInfoCard(
                 title = stringResource(R.string.app_name),
                 body = stringResource(featuresBodyRes),
@@ -279,9 +291,17 @@ fun WelcomeScreen(
             .verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+          if (warningTitle != null) {
+            InstallerNoticeCard(
+              title = warningTitle,
+              text = welcomeBody,
+              accent = MaterialTheme.colorScheme.tertiary,
+            )
+          }
+
           ModernSetupHeroCard(
             title = stringResource(R.string.setup_welcome_title),
-            body = stringResource(welcomeBodyRes),
+            body = heroBody,
             accent = MaterialTheme.colorScheme.primary,
             pose = SetupMascotPose.WELCOME,
             compact = compact,
@@ -331,15 +351,13 @@ fun WelcomeScreen(
 fun RootInfoScreen(rootState: RootState, onRequest: () -> Unit, onRemoteSetup: () -> Unit) {
   val arm64Ok = remember { isArm64OnlySupported() }
   val compact = rememberIsCompactWidth()
-  val tablet = rememberIsTabletLayout()
-  val shortSetupHeight = rememberIsShortHeight()
   val screenPadding = rememberAdaptiveScreenPadding()
   val rootDescription = stringResource(R.string.setup_root_body)
   val rootHeroBody = rootDescription.substringBefore("\n\n")
   val rootDetailsBody = rootDescription.substringAfter("\n\n", "")
 
   SetupScaffold { padding ->
-    Box(
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
         .padding(padding)
@@ -359,7 +377,8 @@ fun RootInfoScreen(rootState: RootState, onRequest: () -> Unit, onRemoteSetup: (
           ),
       )
 
-      if (tablet) {
+      val shortSetupHeight = maxHeight < 700.dp
+      if (useTwoPaneSetupLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale)) {
         Row(
           modifier = Modifier
             .align(Alignment.Center)
@@ -538,7 +557,7 @@ private enum class SetupMascotPose {
 @Composable
 private fun ModernSetupHeroCard(
   title: String,
-  body: String,
+  body: String?,
   accent: Color,
   pose: SetupMascotPose,
   compact: Boolean,
@@ -611,14 +630,16 @@ private fun ModernSetupHeroCard(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-          text = body,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-          maxLines = if (compact) 5 else 6,
-          overflow = TextOverflow.Ellipsis,
-        )
+        if (body != null) {
+          Spacer(Modifier.height(8.dp))
+          Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+            maxLines = if (compact) 5 else 6,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
 
       ZdtdSetupMascot(
@@ -691,8 +712,6 @@ private fun ModernSetupInfoCard(
           text = body,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = if (dense) 6 else Int.MAX_VALUE,
-          overflow = TextOverflow.Ellipsis,
         )
       }
     }
@@ -834,7 +853,6 @@ fun InstallModuleScreen(
 ) {
   val arm64Ok = remember { isArm64OnlySupported() }
   val compact = rememberIsCompactWidth()
-  val tablet = rememberIsTabletLayout()
   val screenPadding = rememberAdaptiveScreenPadding()
   var showInstallLog by rememberSaveable(setup.installing, setup.installOk, setup.manualZipSaved) { mutableStateOf(false) }
   var showUnofficialAndroidWarning by rememberSaveable { mutableStateOf(false) }
@@ -960,7 +978,7 @@ fun InstallModuleScreen(
   }
 
   SetupScaffold(title = stringResource(R.string.setup_install_title)) { padding ->
-    Box(
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
         .padding(padding)
@@ -980,7 +998,7 @@ fun InstallModuleScreen(
           ),
       )
 
-      if (tablet) {
+      if (useTwoPaneSetupLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale)) {
         TabletInstallLayout(
           setup = setup,
           visualState = visualState,
@@ -1373,6 +1391,7 @@ private fun TabletSetupPanel(
             ),
           ),
         )
+        .verticalScroll(rememberScrollState())
         .padding(12.dp),
       verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {

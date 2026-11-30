@@ -3,7 +3,13 @@ package com.android.zdtd.service.ui
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -12,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -52,13 +61,7 @@ internal fun rememberIsTelevision(): Boolean {
 
 @Composable
 internal fun rememberUseNonRootWideLayout(): Boolean {
-  val configuration = LocalConfiguration.current
-  val width = configuration.screenWidthDp
-  val height = configuration.screenHeightDp
-  val television = configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
-  return remember(width, height, television) {
-    television || (width >= 640 && width > height)
-  }
+  return rememberUseLandscapeControlLayout()
 }
 
 @Composable
@@ -103,14 +106,18 @@ internal fun rememberUseScrollableTabs(): Boolean {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun rememberUseLandscapeControlLayout(): Boolean {
-  val configuration = LocalConfiguration.current
-  val width = configuration.screenWidthDp
-  val height = configuration.screenHeightDp
-  val television = configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
-  return remember(width, height, television) {
-    television || (width >= 640 && width > height)
-  }
+  val size = LocalWindowInfo.current.containerDpSize
+  // Use stable edge-to-edge bounds. Opening the keyboard must not switch app shells.
+  val insets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).asPaddingValues()
+  val direction = LocalLayoutDirection.current
+  return useSideControlLayout(
+    width = (size.width - insets.calculateLeftPadding(direction) - insets.calculateRightPadding(direction)).value,
+    height = (size.height - insets.calculateTopPadding() - insets.calculateBottomPadding()).value,
+    fontScale = LocalDensity.current.fontScale,
+    television = rememberIsTelevision(),
+  )
 }
 
 

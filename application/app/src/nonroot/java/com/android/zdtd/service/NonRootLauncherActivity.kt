@@ -41,6 +41,7 @@ class NonRootLauncherActivity : AppCompatActivity() {
             featuresBodyRes = R.string.non_root_home_body,
             notesBodyRes = R.string.non_root_home_restrictions,
             requireArm64 = false,
+            warningTitleRes = R.string.setup_non_root_warning_title,
           )
         }
       }

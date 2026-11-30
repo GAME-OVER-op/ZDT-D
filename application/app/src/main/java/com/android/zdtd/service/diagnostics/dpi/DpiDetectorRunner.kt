@@ -2,12 +2,13 @@ package com.android.zdtd.service.diagnostics.dpi
 
 import android.content.Context
 import com.android.zdtd.service.RootConfigManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,7 +41,6 @@ class DpiDetectorRunner(
     ): Flow<DpiDetectorEvent> = channelFlow {
         val plannedTests = resolveRequestedTests(tests)
         val firstTest = plannedTests.firstOrNull() ?: "dns_integrity"
-        val binary = withContext(Dispatchers.IO) { DpiDetectorBinary(context).ensureInstalled() }
         val args = buildList {
             add("run")
             add("--format")
@@ -63,21 +63,14 @@ class DpiDetectorRunner(
                 timestampMs = System.currentTimeMillis(),
             )
         )
-        val command = buildRootCommand(binary, args)
-        val process = withContext(Dispatchers.IO) {
-            ProcessBuilder("su", "-c", command)
-                .redirectErrorStream(true)
-                .start()
-        }
-
         val sawSubstantiveEvent = AtomicBoolean(false)
         val currentStage = AtomicReference(firstTest)
 
-        val heartbeatJob = launch {
+        val heartbeat: suspend () -> Unit = {
             var tick = 0
-            while (isActive && !sawSubstantiveEvent.get()) {
-                kotlinx.coroutines.delay(1200)
-                if (!isActive || sawSubstantiveEvent.get()) break
+            while (currentCoroutineContext().isActive && !sawSubstantiveEvent.get()) {
+                delay(1200)
+                if (!currentCoroutineContext().isActive || sawSubstantiveEvent.get()) break
                 tick += 1
                 trySend(
                     DpiDetectorEvent.Progress(
@@ -92,10 +85,11 @@ class DpiDetectorRunner(
             }
         }
 
-        val readerJob = launch(Dispatchers.IO) {
+        val readEvents: suspend (Process) -> Unit = { process ->
+            var sawSummary = false
             try {
                 BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
-                    while (isActive) {
+                    while (currentCoroutineContext().isActive) {
                         val line = reader.readLine() ?: break
                         runCatching { onRawLine?.invoke(line) }
                         val event = parseEventLine(line)
@@ -113,7 +107,10 @@ class DpiDetectorRunner(
                                 sawSubstantiveEvent.set(true)
                             }
                             is DpiDetectorEvent.Result -> currentStage.set(event.test.ifBlank { currentStage.get() })
-                            is DpiDetectorEvent.Finished -> sawSubstantiveEvent.set(true)
+                            is DpiDetectorEvent.Finished -> {
+                                sawSubstantiveEvent.set(true)
+                                if (event.test == "summary") sawSummary = true
+                            }
                             is DpiDetectorEvent.Meta -> {
                                 trySend(
                                     DpiDetectorEvent.Progress(
@@ -128,24 +125,35 @@ class DpiDetectorRunner(
                             }
                             is DpiDetectorEvent.Error -> Unit
                         }
-                        trySend(event)
+                        send(event)
                     }
                 }
                 val code = process.waitFor()
                 if (code != 0) {
-                    trySend(DpiDetectorEvent.Error("dpi-detector exited with code $code"))
+                    send(DpiDetectorEvent.Error("dpi-detector exited with code $code"))
+                } else if (!sawSummary) {
+                    send(DpiDetectorEvent.Error("dpi-detector ended without a summary"))
                 }
-            } catch (t: Throwable) {
-                trySend(DpiDetectorEvent.Error(t.message ?: "Failed to stream dpi-detector output"))
+            } finally {
+                sawSubstantiveEvent.set(true)
             }
         }
 
-        awaitClose {
-            heartbeatJob.cancel()
-            readerJob.cancel()
-            if (process.isAlive) {
-                process.destroy()
-            }
+        try {
+            withDpiProcess(
+                start = {
+                    val binary = DpiDetectorBinary(context).ensureInstalled()
+                    ProcessBuilder("su", "-c", buildRootCommand(binary, args))
+                        .redirectErrorStream(true)
+                        .start()
+                },
+                heartbeat = heartbeat,
+                read = readEvents,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            send(DpiDetectorEvent.Error(error.message ?: "Failed to stream dpi-detector output"))
         }
     }
 

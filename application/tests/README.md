@@ -32,3 +32,15 @@ root route saver. Compile it together with `ZdtdApp.kt` against the root app's
 Android and Compose dependencies, then run
 `com.android.zdtd.service.ui.RootAppsRouteSaverTestKt` with the Compose saveable
 runtime. It verifies the saved representation, not Android activity recreation.
+
+On Linux, `diagnostics/DpiProcessLifetimeTest.kt` exercises EOF and cancellation
+using local `sh` and `cat` children, without root or network. Set `COROUTINES_JAR`
+to the local `kotlinx-coroutines-core-jvm` JAR:
+
+```bash
+kotlinc -classpath "$COROUTINES_JAR" \
+  application/app/src/main/java/com/android/zdtd/service/diagnostics/dpi/DpiProcessLifetime.kt \
+  application/tests/diagnostics/DpiProcessLifetimeTest.kt \
+  -include-runtime -d /tmp/zdtd-dpi-check.jar
+java -cp "/tmp/zdtd-dpi-check.jar:$COROUTINES_JAR" com.android.zdtd.service.diagnostics.dpi.DpiProcessLifetimeTestKt
+```

@@ -245,7 +245,6 @@ fun DpiDetectorScreen(
                 currentProbe = ""
                 runFinishedAtMs = System.currentTimeMillis()
                 completedRun = true
-                running = false
                 scope.launch {
                   delay(180)
                   screenListState.animateScrollToItem(4)
@@ -257,7 +256,6 @@ fun DpiDetectorScreen(
               summaryDetail = event.message
               completedRun = false
               runFinishedAtMs = System.currentTimeMillis()
-              running = false
               stages.replaceAllStages { stage -> stage.stopCheckingProbes("Stopped after error") }
             }
           }

@@ -118,10 +118,6 @@ import com.android.zdtd.service.WorldMapActivity
 import com.android.zdtd.service.StartupStage
 import com.android.zdtd.service.StartupUiState
 import com.android.zdtd.service.ZdtdActions
-import com.android.zdtd.service.chatplugin.ChatPluginOffer
-import com.android.zdtd.service.chatplugin.ChatPluginTopAction
-import com.android.zdtd.service.chatplugin.ChatPluginUi
-import com.android.zdtd.service.chatplugin.rememberChatPluginUi
 import com.android.zdtd.service.api.ApiModels
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
@@ -1183,7 +1179,6 @@ private fun MainShell(
   var settingsCloseRequested by remember { mutableStateOf(false) }
   var programLogsTarget by remember { mutableStateOf<ProgramLogTarget?>(null) }
   var showWorldMapPrompt by remember { mutableStateOf(false) }
-  val chatPlugin = rememberChatPluginUi()
 
   // System Back behavior:
   // - From Stats/Programs -> go to Home
@@ -1691,7 +1686,6 @@ private fun MainShell(
           remoteTargetName = uiState.remoteTargetName,
           remoteTargetAddress = uiState.remoteTargetAddress,
           onRemoteDisconnect = actions::exitRemoteControl,
-          chatPlugin = chatPlugin,
           appUpdate = appUpdate,
           uiStateFlow = uiStateFlow,
           appsRoute = appsRoute,
@@ -1838,7 +1832,6 @@ private fun MainShell(
             remoteTargetName = uiState.remoteTargetName,
             remoteTargetAddress = uiState.remoteTargetAddress,
             onRemoteDisconnect = actions::exitRemoteControl,
-            chatPlugin = chatPlugin,
           )
     }
 
@@ -1879,11 +1872,6 @@ private fun MainShell(
         onFullyHidden = { startupHostVisible = false },
       )
     }
-    if (tab == Tab.HOME && !startupHostVisible && !uiState.startup.visible && !setup.showUpdatePrompt &&
-      !showSettings && !showLogs && !showBackup && !showWorldMapPrompt && !showDeleteModule && !showDeleteModuleNext
-    ) {
-      ChatPluginOffer(chatPlugin)
-    }
   }
 }
 
@@ -1908,7 +1896,6 @@ private fun LandscapeShellContent(
   remoteTargetName: String,
   remoteTargetAddress: String,
   onRemoteDisconnect: () -> Unit,
-  chatPlugin: ChatPluginUi,
   appUpdate: AppUpdateUiState,
   uiStateFlow: StateFlow<UiState>,
   appsRoute: AppsRoute,
@@ -1959,7 +1946,6 @@ private fun LandscapeShellContent(
           remoteTargetName = remoteTargetName,
           remoteTargetAddress = remoteTargetAddress,
           onRemoteDisconnect = onRemoteDisconnect,
-          chatPlugin = chatPlugin,
         )
       }
       Column(Modifier.fillMaxWidth().weight(1f).padding(end = 104.dp)) {
@@ -2299,7 +2285,6 @@ private fun FloatingTopBarCard(
   remoteTargetName: String,
   remoteTargetAddress: String,
   onRemoteDisconnect: () -> Unit,
-  chatPlugin: ChatPluginUi,
   settingsActive: Boolean = false,
 ) {
   // One animation drives everything: the card width. The title and the action
@@ -2381,7 +2366,6 @@ private fun FloatingTopBarCard(
                 onOpenBackup = onOpenBackup,
                 onOpenSettings = onOpenSettings,
                 onOpenRemoteSetup = onOpenRemoteSetup,
-                chatPlugin = chatPlugin,
               )
             }
           }
@@ -2555,12 +2539,11 @@ private fun LandscapeQuickActions(
   remoteTargetName: String,
   remoteTargetAddress: String,
   onRemoteDisconnect: () -> Unit,
-  chatPlugin: ChatPluginUi,
 ) {
   val actionSize = ROOT_QUICK_ACTION_SIZE_DP.dp
   Surface(
     // Bound the optional remote line with room for per-item pixel rounding.
-    modifier = modifier.widthIn(max = (rootLandscapeQuickActionsWidth(chatPlugin.fallback, REMOTE_CONTROL_FEATURE_ENABLED) + 4).dp),
+    modifier = modifier.widthIn(max = (rootLandscapeQuickActionsWidth(REMOTE_CONTROL_FEATURE_ENABLED) + 4).dp),
     shape = RoundedCornerShape(28.dp),
     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
     tonalElevation = 3.dp,
@@ -2582,7 +2565,6 @@ private fun LandscapeQuickActions(
         IconButton(onClick = { onOpenBackup() }, modifier = Modifier.size(actionSize)) {
           Icon(Icons.Filled.CloudDownload, contentDescription = stringResource(R.string.cd_backup), modifier = Modifier.size(26.dp))
         }
-        ChatPluginTopAction(chatPlugin, size = ROOT_QUICK_ACTION_SIZE_DP)
         IconButton(onClick = { onOpenLogs(programLogTarget) }, modifier = Modifier.size(actionSize)) {
           Icon(Icons.Filled.BugReport, contentDescription = stringResource(R.string.cd_logs), modifier = Modifier.size(26.dp))
         }
@@ -2896,7 +2878,6 @@ private fun TopBarActionCluster(
   onOpenBackup: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenRemoteSetup: () -> Unit,
-  chatPlugin: ChatPluginUi,
 ) {
   val target = programLogTarget
   var collapsed by remember { mutableStateOf(false) }
@@ -2955,9 +2936,6 @@ private fun TopBarActionCluster(
     contentAlignment = Alignment.CenterEnd,
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      CollapsingTopBarAction(visible = showFullActions && chatPlugin.fallback) {
-        ChatPluginTopAction(chatPlugin)
-      }
       IconButton(onClick = { onOpenLogs(target) }) {
         Icon(Icons.Filled.BugReport, contentDescription = stringResource(R.string.cd_logs))
       }

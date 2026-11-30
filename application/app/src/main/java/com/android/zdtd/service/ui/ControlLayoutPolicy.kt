@@ -9,8 +9,8 @@ internal const val ROOT_QUICK_ACTION_SIZE_DP = 48
 internal const val ROOT_QUICK_ACTION_SPACING_DP = 2
 internal const val ROOT_QUICK_ACTION_PADDING_DP = 8
 
-internal fun rootLandscapeQuickActionsWidth(chatFallback: Boolean, remote: Boolean): Int {
-  val actions = 3 + (if (chatFallback) 1 else 0) + (if (remote) 1 else 0)
+internal fun rootLandscapeQuickActionsWidth(remote: Boolean): Int {
+  val actions = if (remote) 4 else 3
   return actions * ROOT_QUICK_ACTION_SIZE_DP + (actions - 1) * ROOT_QUICK_ACTION_SPACING_DP +
     2 * ROOT_QUICK_ACTION_PADDING_DP
 }

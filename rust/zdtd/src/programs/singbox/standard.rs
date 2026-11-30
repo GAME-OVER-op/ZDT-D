@@ -168,6 +168,10 @@ pub fn has_enabled_vpn_profiles() -> bool {
     crate::programs::singbox::family::has_enabled_vpn_profiles(VARIANT)
 }
 
+pub(crate) fn startup_vpn_inputs() -> super::family::StartupVpnInputs {
+    super::family::startup_vpn_inputs(VARIANT)
+}
+
 pub fn enabled_tun_claims() -> Vec<(String, String)> {
     crate::programs::singbox::family::enabled_tun_claims(VARIANT)
 }

@@ -46,8 +46,8 @@ impl RuntimePlan {
         let mihomo_netd = mihomo::has_profiles_requiring_netd();
         let mieru_enabled = mieru::has_enabled_profiles();
         let mieru_netd = mieru::has_profiles_requiring_netd();
-        let singbox_vpn = singbox::has_enabled_vpn_profiles();
-        let singbox_lx_vpn = singbox_lx::has_enabled_vpn_profiles();
+        let singbox_vpn = singbox::startup_vpn_inputs();
+        let singbox_lx_vpn = singbox_lx::startup_vpn_inputs();
         let hysteria2_vpn = hysteria2::has_enabled_vpn_profiles();
 
         let mut vpn_netd_expected = BTreeSet::new();
@@ -58,8 +58,8 @@ impl RuntimePlan {
             (ProgramId::MyVpn, myvpn_enabled),
             (ProgramId::Mihomo, mihomo_netd),
             (ProgramId::Mieru, mieru_netd),
-            (ProgramId::SingBox, singbox_vpn),
-            (ProgramId::SingBoxLx, singbox_lx_vpn),
+            (ProgramId::SingBox, singbox_vpn.has_enabled_vpn),
+            (ProgramId::SingBoxLx, singbox_lx_vpn.has_enabled_vpn),
             (ProgramId::Hysteria2, hysteria2_vpn),
         ] {
             if expected {
@@ -75,8 +75,8 @@ impl RuntimePlan {
             (ProgramId::MyVpn, myvpn_enabled),
             (ProgramId::Mihomo, mihomo_enabled),
             (ProgramId::Mieru, mieru_enabled),
-            (ProgramId::SingBox, singbox_vpn),
-            (ProgramId::SingBoxLx, singbox_lx_vpn),
+            (ProgramId::SingBox, singbox_vpn.has_enabled_vpn),
+            (ProgramId::SingBoxLx, singbox_lx_vpn.has_enabled_vpn),
             (ProgramId::Hysteria2, hysteria2_vpn),
         ] {
             if expected {
@@ -92,8 +92,8 @@ impl RuntimePlan {
         vpn_tun_claims.extend(myvpn::enabled_tun_claims());
         vpn_tun_claims.extend(mihomo::enabled_tun_claims_with_settings(&api_settings));
         vpn_tun_claims.extend(mieru::enabled_tun_claims_with_settings(&api_settings));
-        vpn_tun_claims.extend(singbox::enabled_tun_claims());
-        vpn_tun_claims.extend(singbox_lx::enabled_tun_claims());
+        vpn_tun_claims.extend(singbox_vpn.tun_claims);
+        vpn_tun_claims.extend(singbox_lx_vpn.tun_claims);
         vpn_tun_claims.extend(hysteria2::enabled_tun_claims());
 
         // OpenVPN CIDRs are still intentionally absent, matching the previous validator.
@@ -103,8 +103,8 @@ impl RuntimePlan {
         vpn_cidr_claims.extend(myvpn::enabled_cidr_claims());
         vpn_cidr_claims.extend(mihomo::enabled_cidr_claims_with_settings(&api_settings));
         vpn_cidr_claims.extend(mieru::enabled_cidr_claims_with_settings(&api_settings));
-        vpn_cidr_claims.extend(singbox::enabled_cidr_claims());
-        vpn_cidr_claims.extend(singbox_lx::enabled_cidr_claims());
+        vpn_cidr_claims.extend(singbox_vpn.cidr_claims);
+        vpn_cidr_claims.extend(singbox_lx_vpn.cidr_claims);
         vpn_cidr_claims.extend(hysteria2::enabled_cidr_claims());
 
         Self {

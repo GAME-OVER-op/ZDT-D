@@ -6,7 +6,7 @@ use crate::platform::android::pkg_uid::{self, Mode as UidMode, Sha256Tracker};
 use crate::common::apps::count_valid_uid_pairs;
 use crate::common::components::find_module_binary;
 use crate::common::fs::{ensure_parent_dir, is_nonempty_file, truncate_file};
-use crate::common::network::{configure_tun_addr, stable_netid, wait_tcp_port, wait_tun_link};
+use crate::common::network::{configure_tun_addr, wait_tcp_port, wait_tun_link};
 use crate::network::t2s::{
     format_ports_csv, launch_profile_t2s, profile_scope, T2sHotspotRouting, T2sProfileRouting,
     T2sSpawnConfig,
@@ -556,23 +556,7 @@ pub(crate) fn enabled_tun_claims(spec: VariantSpec) -> Vec<(String, String)> {
 }
 
 pub(crate) fn enabled_cidr_claims(spec: VariantSpec) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    if spec.optional_component && !is_installed(spec) {
-        return out;
-    }
-    let Ok(active) = read_active_profiles(spec) else { return out };
-    let all_names: Vec<String> = active.profiles.keys().cloned().collect();
-    for (name, st) in active.profiles {
-        if !st.enabled { continue; }
-        let Ok(setting) = read_setting(spec, &name) else { continue; };
-        if !setting.mode.is_vpn() { continue; }
-        if !app_list_has_real_apps(&profile_root(spec, &name).join("app/uid/user_program")).unwrap_or(false) { continue; }
-        let Ok(netid) = stable_netid(spec.netid_base, spec.netid_max, &all_names, &name) else { continue; };
-        if let Ok((_, cidr, _)) = generated_tun_address_for_index(spec, netid - spec.netid_base) {
-            out.push((format!("{}/{}", spec.program_id.canonical(), name), cidr));
-        }
-    }
-    out
+    super::startup_vpn_inputs(spec).cidr_claims
 }
 
 pub(crate) fn validate_start_plan(spec: VariantSpec) -> Result<()> {

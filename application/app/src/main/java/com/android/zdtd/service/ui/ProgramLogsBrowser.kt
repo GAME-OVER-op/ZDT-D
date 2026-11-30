@@ -83,6 +83,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.android.zdtd.service.R
 import com.android.zdtd.service.RootConfigManager
 import kotlinx.coroutines.Dispatchers
@@ -90,7 +93,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.ArrayDeque
 import kotlin.math.max
 
 internal sealed interface ProgramLogSource {
@@ -461,20 +463,23 @@ private fun ProgramLogTailViewer(
 ) {
   val context = LocalContext.current
   val root = remember(context) { RootConfigManager(context.applicationContext) }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
   val compactActions = rememberIsCompactWidth() || rememberIsShortHeight()
   var text by remember(file.path) { mutableStateOf("") }
   var loading by remember(file.path) { mutableStateOf(true) }
   val lines = remember(text) { text.lines().filter { it.isNotBlank() }.takeLast(260) }
   val listState = rememberLazyListState()
 
-  LaunchedEffect(file.path, source) {
-    while (true) {
-      val next = withContext(Dispatchers.IO) {
-        readProgramLogTail(root = root, file = file, source = source, lines = 320)
+  LaunchedEffect(lifecycle, file.path, source) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+      while (true) {
+        val next = withContext(Dispatchers.IO) {
+          readProgramLogTail(root = root, file = file, source = source, lines = 320)
+        }
+        text = next
+        loading = false
+        delay(750)
       }
-      text = next
-      loading = false
-      delay(750)
     }
   }
 
@@ -567,14 +572,7 @@ private fun readProgramLogTail(
 ): String = runCatching {
   when (source) {
     ProgramLogSource.Root -> root.readLogTail(file.path, lines)
-    is ProgramLogSource.Local -> {
-      val tail = ArrayDeque<String>(lines.coerceAtLeast(1))
-      File(file.path).forEachLine { line ->
-        if (tail.size >= lines.coerceAtLeast(1)) tail.removeFirst()
-        tail.addLast(line)
-      }
-      tail.joinToString("\n")
-    }
+    is ProgramLogSource.Local -> readLocalLogTail(File(file.path), lines.coerceAtLeast(1))
   }
 }.getOrDefault("")
 

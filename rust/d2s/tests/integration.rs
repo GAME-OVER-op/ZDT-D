@@ -204,9 +204,8 @@ async fn read_target(stream: &mut TcpStream, atyp: u8) -> std::io::Result<Socket
             let port = read_port(stream).await?;
             let host = String::from_utf8(host)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-            tokio::net::lookup_host((host.as_str(), port))
-                .await?
-                .next()
+            let mut addresses = tokio::net::lookup_host((host.as_str(), port)).await?;
+            addresses.next()
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "domain resolved to no addresses"))
         }
         _ => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unsupported test ATYP")),
@@ -250,6 +249,20 @@ fn config(backends: Vec<SocketAddr>, probe_target: SocketAddr) -> Config {
         status_interval_secs: 1,
         shutdown_grace_period_ms: 1000,
     }
+}
+
+#[tokio::test]
+async fn shutdown_releases_router_state_even_if_the_pool_is_retained() {
+    let server = start(config(vec![], "127.0.0.1:1".parse().unwrap()))
+        .await
+        .unwrap();
+    let stats = Arc::downgrade(&server.stats);
+    let pool = server.pool.clone();
+
+    server.shutdown().await.unwrap();
+
+    assert!(pool.snapshots().await.is_empty());
+    assert!(stats.upgrade().is_none(), "the pool still retains the router");
 }
 
 async fn wait_for_green(server: &d2s::RunningServer, expected: usize) {
@@ -367,7 +380,7 @@ async fn wait_for_active_connections(server: &d2s::RunningServer, expected: u64)
 }
 
 #[tokio::test]
-async fn balances_only_green_backends_round_robin() {
+async fn weighted_selection_keeps_both_green_backends_in_use() {
     let echo = EchoServer::start().await;
     let first = MockSocks::start(false).await;
     let second = MockSocks::start(false).await;
@@ -376,12 +389,14 @@ async fn balances_only_green_backends_round_robin() {
     first.reset_count();
     second.reset_count();
 
-    for n in 0..4u8 {
+    // Latency-weighted selection is not an exact 50/50 split over four requests.
+    for n in 0..64u8 {
         roundtrip(server.listen_addr, echo.addr, &[n, 1, 2, 3]).await;
     }
 
-    assert_eq!(first.count(), 2);
-    assert_eq!(second.count(), 2);
+    assert!(first.count() > 0);
+    assert!(second.count() > 0);
+    assert_eq!(server.stats.direct_connections.load(Ordering::Relaxed), 0);
     server.shutdown().await.unwrap();
     first.stop().await;
     second.stop().await;
@@ -411,6 +426,9 @@ async fn failed_backend_is_skipped_within_the_same_request() {
     let second = MockSocks::start(false).await;
     let server = start(config(vec![first.addr, second.addr], echo.addr)).await.unwrap();
     wait_for_green(&server, 2).await;
+    // Make the first backend preferred without depending on loopback probe timing.
+    server.pool.mark_runtime_success(first.addr, Duration::from_millis(1)).await;
+    server.pool.mark_runtime_success(second.addr, Duration::from_secs(4)).await;
     first.reset_count();
     second.reset_count();
     first.set_failing(true);

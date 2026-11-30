@@ -1,5 +1,5 @@
 use crate::{
-    backend::BackendPool,
+    backend::{BackendPool, GreenTransitionHook},
     config::Config,
     relay::{relay_bidirectional, RelayEndpoint, RelayTermination},
     router::Router,
@@ -7,13 +7,24 @@ use crate::{
     status::{status_writer, RuntimeStats},
 };
 use anyhow::{Context, Result};
-use std::{net::SocketAddr, sync::{Arc, atomic::Ordering}};
+use std::{net::SocketAddr, sync::{Arc, Weak, atomic::Ordering}};
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::{watch, Semaphore},
     task::{JoinHandle, JoinSet},
 };
 use tracing::{debug, error, info, warn};
+
+// The router owns a pool clone, so the pool must not own the router back.
+struct RouterWarmupHook(Weak<Router>);
+
+impl GreenTransitionHook for RouterWarmupHook {
+    fn on_backend_green(&self, backend: SocketAddr) {
+        if let Some(router) = self.0.upgrade() {
+            router.on_backend_green(backend);
+        }
+    }
+}
 
 pub struct RunningServer {
     pub listen_addr: SocketAddr,
@@ -57,11 +68,11 @@ pub async fn start(mut config: Config) -> Result<RunningServer> {
     }
 
     let stats = Arc::new(RuntimeStats::default());
-    let router = Router::new(config.clone(), pool.clone(), stats.clone());
+    let router = Arc::new(Router::new(config.clone(), pool.clone(), stats.clone()));
     // Warmup: when a backend transitions into GREEN (initial verification or
     // recovery), the router pre-connects a tunnel to the hottest DNS target so
     // the first real query is instant.
-    pool.set_green_hook(Arc::new(router.clone()));
+    pool.set_green_hook(Arc::new(RouterWarmupHook(Arc::downgrade(&router))));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let task = tokio::spawn(run_loop(
         listener,
@@ -80,7 +91,7 @@ async fn run_loop(
     config: Arc<Config>,
     pool: BackendPool,
     stats: Arc<RuntimeStats>,
-    router: Router,
+    router: Arc<Router>,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
     let semaphore = Arc::new(Semaphore::new(config.max_connections));
@@ -183,7 +194,7 @@ async fn handle_client(
     mut client: TcpStream,
     peer: SocketAddr,
     config: Arc<Config>,
-    router: Router,
+    router: Arc<Router>,
     stats: Arc<RuntimeStats>,
 ) -> Result<()> {
     let _ = client.set_nodelay(config.tcp_nodelay);

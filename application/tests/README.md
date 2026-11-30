@@ -6,9 +6,12 @@ connection. Run from the repository root with a Kotlin/JVM compiler and Java:
 ```sh
 kotlinc \
   application/app/src/main/java/com/android/zdtd/service/ui/StrategicTextEditorState.kt \
-  application/tests/StrategicTextEditorStateTest.kt \
-  -include-runtime -d /tmp/zdtd-strategic-editor-test.jar
-java -jar /tmp/zdtd-strategic-editor-test.jar
+  application/app/src/main/java/com/android/zdtd/service/ui/t2s/SpeedChartWindow.kt \
+  application/tests/*Test.kt \
+  -include-runtime -d /tmp/zdtd-host-checks.jar
+java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.StrategicTextEditorStateTestKt
+java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.t2s.SpeedChartWindowTestKt
 ```
 
-This checks the editor's state transitions; it does not render the Compose UI.
+These check editor state transitions and the speed chart's data window; they do
+not render the Compose UI.

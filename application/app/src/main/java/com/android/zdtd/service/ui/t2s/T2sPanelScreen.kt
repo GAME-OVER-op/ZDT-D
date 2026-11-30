@@ -1,5 +1,6 @@
 package com.android.zdtd.service.ui.t2s
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,8 +61,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,9 +93,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.max
-
-private data class SpeedSample(val timeMs: Long, val downBps: Double, val upBps: Double, val active: Int)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,12 +111,12 @@ fun T2sPanelScreen(
   var selectedTab by remember { mutableIntStateOf(0) }
   var poll by remember { mutableStateOf<T2sPollResult?>(null) }
   var lastState by remember { mutableStateOf<T2sState?>(null) }
-  var lastWallMs by remember { mutableStateOf(0L) }
+  var lastPollMs by remember { mutableLongStateOf(0L) }
   var downBps by remember { mutableStateOf(0.0) }
   var upBps by remember { mutableStateOf(0.0) }
   var errorText by remember { mutableStateOf<String?>(null) }
   var firstLoad by remember { mutableStateOf(true) }
-  var frameTimeMs by remember { mutableStateOf(System.currentTimeMillis()) }
+  val frameTimeMs = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
   val chartDownBpsState = animateFloatAsState(
     targetValue = downBps.toFloat().coerceAtLeast(0f),
     animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
@@ -140,8 +140,8 @@ fun T2sPanelScreen(
   LaunchedEffect(port) {
     var lastSampleMs = 0L
     while (isActive) {
-      val now = System.currentTimeMillis()
-      frameTimeMs = now
+      val now = SystemClock.elapsedRealtime()
+      frameTimeMs.longValue = now
       if (!firstLoad && now - lastSampleMs >= 100L) {
         samples += SpeedSample(
           timeMs = now,
@@ -161,16 +161,16 @@ fun T2sPanelScreen(
     while (isActive) {
       try {
         val next = withContext(Dispatchers.IO) { client.poll() }
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val prev = lastState
-        if (prev != null && lastWallMs > 0L) {
-          val dt = ((now - lastWallMs).coerceAtLeast(250L)).toDouble() / 1000.0
+        if (prev != null && lastPollMs > 0L) {
+          val dt = ((now - lastPollMs).coerceAtLeast(250L)).toDouble() / 1000.0
           downBps = ((next.state.bytesDown - prev.bytesDown).coerceAtLeast(0L)).toDouble() / dt
           upBps = ((next.state.bytesUp - prev.bytesUp).coerceAtLeast(0L)).toDouble() / dt
         }
         poll = next
         lastState = next.state
-        lastWallMs = now
+        lastPollMs = now
         errorText = null
         firstLoad = false
         if (samples.isEmpty()) {
@@ -287,7 +287,7 @@ fun T2sPanelScreen(
 }
 
 @Composable
-private fun OverviewTab(modifier: Modifier, state: T2sState, port: Int, downBps: Double, upBps: Double, samples: List<SpeedSample>, frameTimeMs: Long, collecting: Boolean, errorText: String?) {
+private fun OverviewTab(modifier: Modifier, state: T2sState, port: Int, downBps: Double, upBps: Double, samples: List<SpeedSample>, frameTimeMs: LongState, collecting: Boolean, errorText: String?) {
   LazyColumn(
     modifier = modifier,
     contentPadding = PaddingValues(top = 14.dp, bottom = 32.dp),
@@ -435,9 +435,12 @@ private fun SettingsTab(modifier: Modifier, state: T2sState, poll: T2sPollResult
 }
 
 @Composable
-private fun SpeedChartCard(samples: List<SpeedSample>, frameTimeMs: Long) = PanelCard {
+private fun SpeedChartCard(samples: List<SpeedSample>, frameTimeMs: LongState) = PanelCard {
   Text("График скорости", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-  if (samples.size < 2) {
+  // Read the frame clock here so animation does not invalidate the entire panel.
+  val now = frameTimeMs.longValue
+  val window = speedChartWindow(samples, now)
+  if (window == null) {
     Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
       Text("Ожидание данных…", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -446,9 +449,9 @@ private fun SpeedChartCard(samples: List<SpeedSample>, frameTimeMs: Long) = Pane
     val upColor = Color(0xFF8B5CF6)
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.74f)
-    val windowMs = 45_000L
-    val visibleSamples = samples.filter { it.timeMs >= frameTimeMs - windowMs - 1_000L && it.timeMs <= frameTimeMs }
-    val maxSpeed = max(1.0, visibleSamples.maxOf { max(it.downBps, it.upBps) })
+    val windowMs = SPEED_CHART_WINDOW_MS
+    val visibleSamples = window.samples
+    val maxSpeed = window.maxSpeed
     val scale = speedScale(maxSpeed)
     val labels = listOf(1.0, 0.66, 0.33, 0.0).map { formatScaledSpeed(maxSpeed * it, scale) }
 
@@ -457,7 +460,7 @@ private fun SpeedChartCard(samples: List<SpeedSample>, frameTimeMs: Long) = Pane
         Canvas(Modifier.fillMaxSize()) {
           val chartWidth = size.width
           val chartHeight = size.height
-          val startTime = frameTimeMs - windowMs
+          val startTime = now - windowMs
 
           repeat(4) { i ->
             val y = chartHeight * i / 3f

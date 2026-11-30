@@ -1,46 +1,45 @@
 package com.android.zdtd.service
 
 import android.app.Activity
-import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 
 /**
  * Transparent one-shot activity used only when Android still needs VPN consent.
- * It never shows the ZDT-D UI; after the system dialog it starts the non-root
- * VPN directly and immediately finishes.
+ * It never shows the ZDT-D UI; it starts the non-root VPN only after consent
+ * and a fresh selection check, then finishes.
  */
 class NonRootVpnPermissionActivity : AppCompatActivity() {
+  private val vpnStart: NonRootVpnActivityStart by lazy {
+    NonRootVpnActivityStart(
+      this,
+      launchConsent = { vpnPermissionLauncher.launch(it) },
+      onFinished = ::finishWithoutTransition,
+    )
+  }
   private val vpnPermissionLauncher = registerForActivityResult(
     ActivityResultContracts.StartActivityForResult()
   ) { result ->
-    if (result.resultCode == Activity.RESULT_OK) {
-      startVpnAndFinish()
-    } else {
-      finishWithoutTransition()
-    }
+    vpnStart.onConsentResult(result.resultCode == Activity.RESULT_OK)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
-    if (savedInstanceState != null) return
-
-    val prepareIntent = VpnService.prepare(this)
-    if (prepareIntent == null) {
-      startVpnAndFinish()
-    } else {
-      vpnPermissionLauncher.launch(prepareIntent)
-    }
+    if (vpnStart.restore(savedInstanceState)) return
+    val handoff = if (savedInstanceState == null) intent.getStringExtra(NON_ROOT_VPN_TILE_HANDOFF) else null
+    if (handoff != null) vpnStart.request(handoff) else finishWithoutTransition()
   }
 
-  private fun startVpnAndFinish() {
-    runCatching {
-      ContextCompat.startForegroundService(this, NonRootVpnService.startIntent(this))
-    }
-    finishWithoutTransition()
+  override fun onSaveInstanceState(outState: Bundle) {
+    vpnStart.save(outState)
+    super.onSaveInstanceState(outState)
+  }
+
+  override fun onDestroy() {
+    vpnStart.onDestroy()
+    super.onDestroy()
   }
 
   private fun finishWithoutTransition() {

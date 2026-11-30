@@ -2,18 +2,20 @@ package com.android.zdtd.service.tile
 
 import android.app.PendingIntent
 import android.content.Intent
-import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
-import androidx.core.content.ContextCompat
+import com.android.zdtd.service.NON_ROOT_VPN_TILE_HANDOFF
 import com.android.zdtd.service.NonRootVpnPermissionActivity
 import com.android.zdtd.service.NonRootVpnRuntime
 import com.android.zdtd.service.NonRootVpnService
 import com.android.zdtd.service.NonRootVpnState
 import com.android.zdtd.service.R
 import com.android.zdtd.service.RootConfigManager
+import com.android.zdtd.service.nonRootVpnStartGate
+import com.android.zdtd.service.requestNonRootVpnStartFromUi
+import com.android.zdtd.service.startNonRootVpnFromUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Non-root Quick Settings tile.
@@ -60,33 +63,33 @@ class NonRootTileService : TileService() {
   }
 
   private fun requestStart() {
-    // Do not allow the tile to bypass the first-run warning/setup flow.
-    if (!RootConfigManager(applicationContext).isWelcomeAccepted()) {
-      Toast.makeText(this, getString(R.string.tile_start_failed), Toast.LENGTH_SHORT).show()
-      updateTile(NonRootVpnState.STOPPED)
-      return
-    }
+    scope.launch {
+      val attempt = nonRootVpnStartGate.acquire() ?: return@launch
+      var handedOff = false
+      try {
+        // Do not allow the tile to bypass the first-run warning/setup flow.
+        val context = applicationContext
+        val welcomeAccepted = withContext(Dispatchers.IO) { RootConfigManager(context).isWelcomeAccepted() }
+        if (!welcomeAccepted) {
+          Toast.makeText(this@NonRootTileService, getString(R.string.tile_start_failed), Toast.LENGTH_SHORT).show()
+          updateTile(NonRootVpnState.STOPPED)
+          return@launch
+        }
 
-    val prepareIntent = runCatching { VpnService.prepare(this) }.getOrElse {
-      Toast.makeText(this, getString(R.string.tile_start_failed), Toast.LENGTH_SHORT).show()
-      updateTile(NonRootVpnState.ERROR)
-      return
-    }
-
-    if (prepareIntent == null) {
-      updateTile(NonRootVpnState.STARTING)
-      runCatching {
-        ContextCompat.startForegroundService(this, NonRootVpnService.startIntent(this))
-      }.onFailure {
-        Toast.makeText(this, getString(R.string.tile_start_failed), Toast.LENGTH_SHORT).show()
-        updateTile(NonRootVpnRuntime.state.value)
+        handedOff = requestNonRootVpnStartFromUi(
+          launchConsent = {
+            nonRootVpnStartGate.handOffFromTile(attempt)
+            launchPermissionFlow(attempt)
+          },
+          startVpn = {
+            updateTile(NonRootVpnState.STARTING)
+            if (!startNonRootVpnFromUi()) updateTile(NonRootVpnRuntime.state.value)
+          },
+        )
+      } finally {
+        if (!handedOff) nonRootVpnStartGate.release(attempt)
       }
-      return
     }
-
-    // Android requires user consent once. A tiny transparent helper activity
-    // owns the Activity Result and starts the VPN immediately after consent.
-    launchPermissionFlow()
   }
 
   private fun requestStop() {
@@ -99,26 +102,22 @@ class NonRootTileService : TileService() {
     }
   }
 
-  private fun launchPermissionFlow() {
+  private fun launchPermissionFlow(attempt: String) {
     val intent = Intent(this, NonRootVpnPermissionActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+      .putExtra(NON_ROOT_VPN_TILE_HANDOFF, attempt)
 
-    runCatching {
-      if (Build.VERSION.SDK_INT >= 34) {
-        val pendingIntent = PendingIntent.getActivity(
-          this,
-          0,
-          intent,
-          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        startActivityAndCollapse(pendingIntent)
-      } else {
-        @Suppress("DEPRECATION")
-        startActivityAndCollapse(intent)
-      }
-    }.onFailure {
-      Toast.makeText(this, getString(R.string.tile_start_failed), Toast.LENGTH_SHORT).show()
-      updateTile(NonRootVpnRuntime.state.value)
+    if (Build.VERSION.SDK_INT >= 34) {
+      val pendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      startActivityAndCollapse(pendingIntent)
+    } else {
+      @Suppress("DEPRECATION")
+      startActivityAndCollapse(intent)
     }
   }
 

@@ -2470,6 +2470,9 @@ APatch: 10700+</string>
     <string name="non_root_home_title">Режим без root</string>
     <string name="non_root_home_body">ZDT-D работает без системного доступа. Здесь будут настроены VPN и прокси.</string>
     <string name="non_root_home_restrictions">Системная защита, функции безопасности, автоматический запуск и расширенная поддержка инструментов в этом режиме недоступны.</string>
+    <string name="non_root_vpn_permission_not_granted">Разрешение на VPN не получено.</string>
+    <string name="non_root_vpn_select_direct_profile">В режиме «Инструмент» выберите профиль с одним сервером.</string>
+    <string name="non_root_vpn_enable_cascade_backend">Включите профиль каскада и хотя бы один сервер.</string>
 
     <string name="non_root_current_mode">Текущий режим</string>
     <string name="non_root_work_mode_title">Режим работы</string>

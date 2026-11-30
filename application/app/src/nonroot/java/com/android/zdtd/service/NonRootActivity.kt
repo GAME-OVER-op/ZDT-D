@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
-import android.net.VpnService
 import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
@@ -17,7 +16,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.luminance
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -52,12 +50,16 @@ class NonRootActivity : AppCompatActivity() {
       vm.onFullAppInstallPermissionDenied()
     }
   }
+  private val vpnStart: NonRootVpnActivityStart by lazy {
+    NonRootVpnActivityStart(this, launchConsent = { vpnPermissionLauncher.launch(it) })
+  }
   private val vpnPermissionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-    if (result.resultCode == Activity.RESULT_OK) startNonRootVpnService()
+    vpnStart.onConsentResult(result.resultCode == Activity.RESULT_OK)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    vpnStart.restore(savedInstanceState)
 
     AppStorageMaintenance.cleanupOnAppStart(applicationContext)
     pendingPluginInstaller = savedInstanceState?.getBoolean(STATE_PLUGIN_INSTALLER, false) == true
@@ -157,7 +159,13 @@ class NonRootActivity : AppCompatActivity() {
   override fun onSaveInstanceState(outState: Bundle) {
     outState.putBoolean(STATE_PLUGIN_INSTALLER, pendingPluginInstaller)
     outState.putBoolean(STATE_FULL_APP_INSTALLER, pendingFullAppInstaller)
+    vpnStart.save(outState)
     super.onSaveInstanceState(outState)
+  }
+
+  override fun onDestroy() {
+    vpnStart.onDestroy()
+    super.onDestroy()
   }
 
   override fun onResume() {
@@ -231,13 +239,7 @@ class NonRootActivity : AppCompatActivity() {
   }
 
   private fun requestNonRootVpnStart() {
-    val prepareIntent = VpnService.prepare(this)
-    if (prepareIntent != null) vpnPermissionLauncher.launch(prepareIntent)
-    else startNonRootVpnService()
-  }
-
-  private fun startNonRootVpnService() {
-    ContextCompat.startForegroundService(this, NonRootVpnService.startIntent(this))
+    vpnStart.request()
   }
 
   private fun applyInitialStatusBarAppearance() {

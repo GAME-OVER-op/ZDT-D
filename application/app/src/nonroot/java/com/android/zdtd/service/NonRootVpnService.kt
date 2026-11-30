@@ -194,7 +194,7 @@ class NonRootVpnService : VpnService() {
   private suspend fun startDirect(): SocksTarget {
     val store = NonRootCascadeStore(applicationContext)
     val state = store.load()
-    val profile = state.profiles.firstOrNull { it.id == state.directSelectedProfileId }
+    val profile = state.findDirectStartProfile()
       ?: error("Direct mode has no selected proxy profile")
     check(profile.directEligible) { "Profiles with multiple servers are available only in Cascade mode" }
     return when (profile.toolId) {
@@ -218,12 +218,9 @@ class NonRootVpnService : VpnService() {
 
   private suspend fun startCascade(): SocksTarget {
     val state = NonRootCascadeStore(applicationContext).load()
-    val enabled = state.profiles.filter { it.enabled }.associateBy { it.id }
-    val orderedProfiles = state.route.mapNotNull { item ->
-      if (item.type == NonRootCascadeRouteItemType.PROFILE) enabled[item.profileId] else null
-    }
-    val hasConfiguredBackend = orderedProfiles.any { cascadePorts(it).isNotEmpty() }
-    val hasDirectFallback = state.route.any { it.type == NonRootCascadeRouteItemType.DIRECT_START }
+    val orderedProfiles = state.orderedCascadeStartProfiles()
+    val hasConfiguredBackend = orderedProfiles.any { it.hasEnabledCascadeBackend() }
+    val hasDirectFallback = state.hasCascadeDirectFallback()
     if (!hasConfiguredBackend && !hasDirectFallback) {
       error("Cascade has no enabled proxy server")
     }
@@ -414,11 +411,6 @@ class NonRootVpnService : VpnService() {
     NonRootCascadeProfile.TOOL_MIERU -> "Mieru"
     NonRootCascadeProfile.TOOL_WIREPROXY -> "WireProxy"
     else -> "Opera Proxy"
-  }
-
-  private fun cascadePorts(profile: NonRootCascadeProfile): List<Int> = when (profile.toolId) {
-    NonRootCascadeProfile.TOOL_OPERA_PROXY -> listOf(profile.port)
-    else -> profile.servers.filter { it.enabled }.map { it.port }
   }
 
   private suspend fun startOperaProfile(

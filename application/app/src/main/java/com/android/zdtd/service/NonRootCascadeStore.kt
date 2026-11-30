@@ -96,13 +96,19 @@ data class NonRootCascadeState(
 class NonRootCascadeStore(context: Context) {
   private val appContext = context.applicationContext
   private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-  private val portRegistry = NonRootPortRegistry(appContext)
+  private val portRegistry by lazy { NonRootPortRegistry(appContext) }
 
   @Synchronized
-  fun load(): NonRootCascadeState {
+  fun load(): NonRootCascadeState = loadState(portRegistry::getOrAllocate)
+
+  /** Selection-only snapshot: routes are normalized as usual, but runtime ports are unset. */
+  @Synchronized
+  internal fun loadForVpnSelection(): NonRootCascadeState = loadState { 0 }
+
+  private fun loadState(portFor: (String) -> Int): NonRootCascadeState {
     val raw = prefs.getString(KEY_STATE, null)?.takeIf { it.isNotBlank() }
       ?: return NonRootCascadeState()
-    return runCatching { fromJson(JSONObject(raw)) }.getOrElse { NonRootCascadeState() }
+    return runCatching { fromJson(JSONObject(raw), portFor) }.getOrElse { NonRootCascadeState() }
   }
 
   @Synchronized
@@ -350,7 +356,7 @@ class NonRootCascadeStore(context: Context) {
     else -> profile.servers.singleOrNull()?.port
   }
 
-  private fun fromJson(obj: JSONObject): NonRootCascadeState {
+  private fun fromJson(obj: JSONObject, portFor: (String) -> Int): NonRootCascadeState {
     val profilesArray = obj.optJSONArray("profiles") ?: JSONArray()
     val profiles = buildList {
       for (index in 0 until profilesArray.length()) {
@@ -358,16 +364,16 @@ class NonRootCascadeStore(context: Context) {
         val id = item.optString("id", "").trim()
         if (id.isEmpty()) continue
         val tool = NonRootCascadeProfile.normalizeToolId(item.optString("tool", NonRootCascadeProfile.TOOL_OPERA_PROXY))
-        val servers = parseServers(id, tool, item.optJSONArray("servers"))
+        val servers = parseServers(id, tool, item.optJSONArray("servers"), portFor)
         add(
           NonRootCascadeProfile(
             id = id,
             name = normalizedName(item.optString("name", ""), tool),
             enabled = item.optBoolean("enabled", true),
             toolId = tool,
-            port = if (tool == NonRootCascadeProfile.TOOL_OPERA_PROXY) portRegistry.getOrAllocate(portKey(id))
-              else servers.firstOrNull()?.port ?: portRegistry.getOrAllocate(portKey(id)),
-            byedpiPort = if (tool == NonRootCascadeProfile.TOOL_OPERA_PROXY) portRegistry.getOrAllocate(byedpiPortKey(id)) else 0,
+            port = if (tool == NonRootCascadeProfile.TOOL_OPERA_PROXY) portFor(portKey(id))
+              else servers.firstOrNull()?.port ?: portFor(portKey(id)),
+            byedpiPort = if (tool == NonRootCascadeProfile.TOOL_OPERA_PROXY) portFor(byedpiPortKey(id)) else 0,
             operaConfig = nonRootOperaConfigFromJson(item.optJSONObject("opera") ?: JSONObject()),
             servers = servers,
           )
@@ -407,15 +413,15 @@ class NonRootCascadeStore(context: Context) {
     )
   }
 
-  private fun parseServers(profileId: String, toolId: String, array: JSONArray?): List<NonRootBackendServer> {
+  private fun parseServers(profileId: String, toolId: String, array: JSONArray?, portFor: (String) -> Int): List<NonRootBackendServer> {
     if (toolId == NonRootCascadeProfile.TOOL_OPERA_PROXY) return emptyList()
     val source = array ?: JSONArray()
     return buildList {
       for (index in 0 until source.length()) {
         val item = source.optJSONObject(index) ?: continue
         val id = item.optString("id", "").trim().ifBlank { UUID.randomUUID().toString() }
-        val port = portRegistry.getOrAllocate(serverPortKey(profileId, id))
-        val aux = if (toolId == NonRootCascadeProfile.TOOL_MIERU) portRegistry.getOrAllocate(serverAuxPortKey(profileId, id)) else 0
+        val port = portFor(serverPortKey(profileId, id))
+        val aux = if (toolId == NonRootCascadeProfile.TOOL_MIERU) portFor(serverAuxPortKey(profileId, id)) else 0
         add(NonRootBackendServer(
           id = id,
           name = item.optString("name", "Server ${index + 1}").trim().ifBlank { "Server ${index + 1}" },

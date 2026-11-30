@@ -89,3 +89,8 @@ and use the AndroidX lifecycle runtime (`classes.jar` from the AAR),
 `lifecycle-common-jvm`, `collection-jvm`, and matching coroutines core/test
 JARs on the classpath. Run
 `com.android.zdtd.service.ui.t2s.T2sPanelLifetimeTestKt`.
+
+With the same lifecycle and coroutines dependencies, compile
+`diagnostics/ScreenPollingTest.kt` with `ui/ScreenPolling.kt` and run
+`com.android.zdtd.service.ui.ScreenPollingTestKt` for Construction Studio's
+polling cadence and lifecycle cancellation.

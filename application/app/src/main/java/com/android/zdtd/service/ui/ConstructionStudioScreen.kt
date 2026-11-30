@@ -91,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.Locale
 import com.android.zdtd.service.R
 import com.android.zdtd.service.RootConfigManager
@@ -99,8 +100,9 @@ import com.android.zdtd.service.api.ApiModels
 import com.android.zdtd.service.api.T2sApiClient
 import com.android.zdtd.service.api.T2sPollResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -221,6 +223,7 @@ fun ConstructionStudioScreen(
   // is restored on next open instead of being rebuilt from scratch.
   val density = LocalDensity.current
   val context = LocalContext.current
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
   val rootManager = remember(context) { RootConfigManager(context) }
   val layoutPrefs = remember { context.getSharedPreferences("construction_studio_layout", android.content.Context.MODE_PRIVATE) }
   val nodeOffsets = remember { mutableStateMapOf<String, Offset>() }
@@ -262,11 +265,10 @@ fun ConstructionStudioScreen(
     }
   }
 
-  LaunchedEffect(Unit) {
-    while (isActive) {
+  LaunchedEffect(lifecycle, actions) {
+    lifecycle.pollWhileStarted(5_000L) {
       requestTraffic()
       requestConstructionEndpoints()
-      delay(5_000)
     }
   }
 
@@ -274,20 +276,22 @@ fun ConstructionStudioScreen(
     if (connectFromId != null) requestConstructionEndpoints()
   }
 
-  LaunchedEffect(report.t2sInstances) {
-    val ports = report.t2sInstances.map { it.webPort }.filter { it > 0 }.distinct()
+  val ports = remember(report.t2sInstances) {
+    report.t2sInstances.map { it.webPort }.filter { it > 0 }.distinct()
+  }
+  LaunchedEffect(lifecycle, rootManager, ports) {
     if (ports.isEmpty()) {
       t2sPolls = emptyMap()
       return@LaunchedEffect
     }
-    while (isActive) {
+    lifecycle.pollWhileStarted(1_500L) {
       val next = withContext(Dispatchers.IO) {
         ports.mapNotNull { port ->
+          currentCoroutineContext().ensureActive()
           runCatching { port to T2sApiClient(rootManager, port).poll() }.getOrNull()
         }.toMap()
       }
       t2sPolls = next
-      delay(1_500)
     }
   }
 

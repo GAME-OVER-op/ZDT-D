@@ -282,14 +282,42 @@ fn refresh_file_inner(item: &Subscription) -> Result<(String, SubscriptionStatus
     let (text, headers) = fetch_text_body(item, MAX_FILE_BYTES)?;
     let text = crate::common::fs::external_text::normalize_text(&text)?;
     if text.trim().is_empty() { bail!("subscription file is empty"); }
-    let path = validate_file_target_path(&item.target_path)?;
-    let status = SubscriptionStatus {
+    validate_file_target_path(&item.target_path)?;
+    let status = file_subscription_status(&text, &headers);
+    Ok((text, status))
+}
+
+fn file_subscription_status(text: &str, headers: &HeaderMap) -> SubscriptionStatus {
+    SubscriptionStatus {
         content_bytes: text.len(),
         server_count: text.lines().filter(|line| !line.trim().is_empty()).count(),
-        remote_title: header_string(&headers, "profile-title").map(decode_profile_title).unwrap_or_default(),
+        remote_title: header_string(headers, "profile-title").map(decode_profile_title).unwrap_or_default(),
+        remote_interval_minutes: profile_update_interval(headers),
         ..SubscriptionStatus::default()
-    };
-    Ok((text, status))
+    }
+}
+
+#[cfg(test)]
+mod file_subscription_tests {
+    use super::*;
+
+    #[test]
+    fn file_subscription_reads_remote_update_interval() {
+        let mut headers = HeaderMap::new();
+        let input = "one\n\ntwo\n";
+        for (raw, expected) in [
+            ("2", Some(120)),
+            ("999999", Some(MAX_INTERVAL_MINUTES)),
+            ("invalid", None),
+        ] {
+            headers.insert("profile-update-interval", HeaderValue::from_static(raw));
+            let status = file_subscription_status(input, &headers);
+            assert_eq!(status.remote_interval_minutes, expected, "header {raw}");
+            assert_eq!(status.content_bytes, input.len());
+            assert_eq!(status.server_count, 2);
+        }
+        assert_eq!(file_subscription_status(input, &HeaderMap::new()).remote_interval_minutes, None);
+    }
 }
 
 pub(super) fn refresh_inner(item: &Subscription) -> Result<(String, SubscriptionStatus, Vec<SubscriptionNode>)> {
@@ -308,13 +336,11 @@ pub(super) fn refresh_inner(item: &Subscription) -> Result<(String, Subscription
     };
     let (provider_text, count) = normalize_provider_body(&text)?;
 
-    let remote_interval = header_string(&headers, "profile-update-interval")
-        .and_then(|s| parse_interval_minutes(&s));
     let mut status = SubscriptionStatus {
         server_count: count,
         content_bytes: provider_text.len(),
         remote_title: header_string(&headers, "profile-title").map(decode_profile_title).unwrap_or_default(),
-        remote_interval_minutes: remote_interval,
+        remote_interval_minutes: profile_update_interval(&headers),
         web_page_url: header_string(&headers, "profile-web-page-url").unwrap_or_default(),
         support_url: header_string(&headers, "support-url").unwrap_or_default(),
         ..SubscriptionStatus::default()
@@ -327,6 +353,10 @@ pub(super) fn refresh_inner(item: &Subscription) -> Result<(String, Subscription
 
 pub(super) fn header_string(headers: &HeaderMap, key: &str) -> Option<String> {
     headers.get(key).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn profile_update_interval(headers: &HeaderMap) -> Option<u64> {
+    header_string(headers, "profile-update-interval").and_then(|value| parse_interval_minutes(&value))
 }
 
 pub(super) fn parse_interval_minutes(raw: &str) -> Option<u64> {
@@ -362,4 +392,3 @@ pub(super) fn parse_subscription_userinfo(raw: &str, status: &mut SubscriptionSt
         }
     }
 }
-

@@ -52,6 +52,11 @@ Compile it with `NonRootVpnLifecycle.kt` from the non-root sources and
 `NonRootVpnRuntime.kt` from the common sources using matching coroutines
 core/test JARs. Run `com.android.zdtd.service.NonRootVpnLifecycleTestKt`.
 
+With the same dependencies, add `NonRootVpnHealth.kt` and compile/run
+`nonroot-start/NonRootVpnHealthTest.kt` (`com.android.zdtd.service.NonRootVpnHealthTestKt`).
+It uses local `sh` children to simulate Direct backend exit alongside a fake HEV
+and tests that an intentional Stop does not report a backend failure.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

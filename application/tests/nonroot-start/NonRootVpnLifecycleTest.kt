@@ -26,7 +26,7 @@ private class VpnFixture(
     worker = StandardTestDispatcher(scope.testScheduler, "native"),
     nativeLock = nativeLock,
     connect = { events += "connect"; connect(++starts) },
-    awaitFailure = watch,
+    awaitFailure = { watch() },
     disconnect = { events += "cleanup"; disconnect(); events += "clean" },
     onState = { state, error -> events += if (error == null) state.name else "$state: $error" },
     onStopRequested = { events += "stop-requested" },

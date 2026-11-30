@@ -15,12 +15,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Commands, state and Android callbacks belong to the scope's serial (Main) dispatcher. */
-internal class NonRootVpnLifecycle(
+internal class NonRootVpnLifecycle<Runtime>(
   private val scope: CoroutineScope,
   private val worker: CoroutineDispatcher,
   private val nativeLock: Mutex,
-  private val connect: suspend () -> Unit,
-  private val awaitFailure: suspend () -> Nothing,
+  private val connect: suspend () -> Runtime,
+  private val awaitFailure: suspend (Runtime) -> Nothing,
   private val disconnect: suspend (reportProgress: Boolean) -> Unit,
   private val onState: (NonRootVpnState, String?) -> Unit,
   private val onStopRequested: () -> Unit,
@@ -80,10 +80,10 @@ internal class NonRootVpnLifecycle(
       try {
         supervisorScope {
           val work = async<Nothing>(start = CoroutineStart.LAZY) {
-            withContext(worker) { connect() }
+            val runtime = withContext(worker) { connect() }
             currentCoroutineContext().ensureActive()
             publish(NonRootVpnState.RUNNING)
-            withContext(worker) { awaitFailure() }
+            withContext(worker) { awaitFailure(runtime) }
           }
           activeWork = work
           try {

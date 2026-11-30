@@ -55,7 +55,11 @@ class NonRootVpnService : VpnService() {
       NonRootVpnRuntime.log(getString(R.string.non_root_log_preparing_runtime))
       startNativeRuntime()
     },
-    awaitFailure = ::awaitHevFailure,
+    awaitFailure = { required ->
+      awaitNonRootVpnFailure(HevBridge::isRunning, required) { name, code ->
+        AppLanguageSupport.localizedAppContext(this).getString(R.string.non_root_backend_exited, name, code)
+      }
+    },
     disconnect = ::stopNativeRuntime,
     onState = ::publishVpnState,
     onStopRequested = { NonRootVpnRuntime.log(getString(R.string.non_root_log_stop_requested)) },
@@ -116,7 +120,7 @@ class NonRootVpnService : VpnService() {
     }
   }
 
-  private suspend fun startNativeRuntime() {
+  private suspend fun startNativeRuntime(): List<NonRootVpnBackendProcess> {
     runtimeStore.ensureLayout()
     stopNativeRuntime()
 
@@ -151,6 +155,7 @@ class NonRootVpnService : VpnService() {
     currentCoroutineContext().ensureActive()
     startHev(hevConfig, established.fd)
     NonRootVpnRuntime.log(getString(R.string.non_root_log_component_ready, "HEV"))
+    return socksTarget.requiredProcesses
   }
 
 
@@ -160,7 +165,7 @@ class NonRootVpnService : VpnService() {
     val profile = state.findDirectStartProfile()
       ?: error("Direct mode has no selected proxy profile")
     check(profile.directEligible) { "Profiles with multiple servers are available only in Cascade mode" }
-    return when (profile.toolId) {
+    val target = when (profile.toolId) {
       NonRootCascadeProfile.TOOL_OPERA_PROXY -> {
         startOperaProfile(
           label = "direct-${safeFileName(profile.id)}",
@@ -177,6 +182,11 @@ class NonRootVpnService : VpnService() {
         SocksTarget(port = server.port, udpMode = "udp")
       }
     }
+    // Capture the processes actually feeding this target, after any planned ByeDPI restart.
+    return target.copy(requiredProcesses = processes.map {
+      val name = if (it.name.startsWith("byedpi-")) "ByeDPI" else nonRootBackendName(profile.toolId)
+      NonRootVpnBackendProcess(name, it.process)
+    })
   }
 
   private suspend fun startCascade(): SocksTarget {
@@ -634,11 +644,6 @@ class NonRootVpnService : VpnService() {
     check(HevBridge.isRunning()) { "HEV failed to start" }
   }
 
-  private suspend fun awaitHevFailure(): Nothing {
-    while (HevBridge.isRunning()) delay(1_000L)
-    error("HEV stopped unexpectedly")
-  }
-
   @Synchronized
   private fun startProcess(
     name: String,
@@ -796,6 +801,7 @@ class NonRootVpnService : VpnService() {
     val username: String? = null,
     val password: String? = null,
     val udpMode: String = "tcp",
+    val requiredProcesses: List<NonRootVpnBackendProcess> = emptyList(),
   )
 
   private data class ManagedProcess(val name: String, val process: Process, val logJob: Job)

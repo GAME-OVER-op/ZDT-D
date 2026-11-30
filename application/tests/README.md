@@ -100,4 +100,4 @@ JARs on the classpath. Run
 With the same lifecycle and coroutines dependencies, compile
 `diagnostics/ScreenPollingTest.kt` with `ui/ScreenPolling.kt` and run
 `com.android.zdtd.service.ui.ScreenPollingTestKt` for Construction Studio's
-polling cadence and lifecycle cancellation.
+polling cadence, lifecycle cancellation and the finite subscription status poll.

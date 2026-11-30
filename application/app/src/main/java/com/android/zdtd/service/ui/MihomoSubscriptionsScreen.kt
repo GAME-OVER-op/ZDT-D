@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -67,7 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.zdtd.service.R
 import com.android.zdtd.service.ZdtdActions
-import kotlinx.coroutines.delay
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -302,6 +303,24 @@ internal suspend fun loadMihomoSubscriptionItems(actions: ZdtdActions): List<Mih
     }
   }
 
+@Composable
+private fun ObserveMihomoSubscriptionRefresh(
+  refreshing: Boolean,
+  actions: ZdtdActions,
+  onLoaded: (List<MihomoSubscriptionItemUi>) -> Unit,
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val acceptItems by rememberUpdatedState(onLoaded)
+  LaunchedEffect(lifecycle, refreshing, actions) {
+    if (!refreshing) return@LaunchedEffect
+    lifecycle.pollUntilCompleteWhileStarted(1_000L) {
+      val loaded = loadMihomoSubscriptionItems(actions) ?: return@pollUntilCompleteWhileStarted false
+      acceptItems(loaded)
+      loaded.any { it.refreshing }
+    }
+  }
+}
+
 private suspend fun loadMihomoSubscriptionDraft(actions: ZdtdActions, id: String): MihomoSubscriptionDraft? =
   suspendCancellableCoroutine { cont ->
     actions.loadJsonData("/api/subscriptions/${URLEncoder.encode(id, "UTF-8")}") { obj ->
@@ -429,16 +448,7 @@ fun SubscriptionsScreen(
   }
 
   LaunchedEffect(Unit) { reload() }
-  LaunchedEffect(items.any { it.refreshing }) {
-    if (items.any { it.refreshing }) {
-      while (true) {
-        delay(1000)
-        val loaded = loadMihomoSubscriptionItems(actions) ?: break
-        items = loaded
-        if (loaded.none { it.refreshing }) break
-      }
-    }
-  }
+  ObserveMihomoSubscriptionRefresh(items.any { it.refreshing }, actions) { items = it }
 
   fun openNodes(item: MihomoSubscriptionItemUi) {
     val request = nodeRequests.begin()
@@ -1837,16 +1847,7 @@ internal fun MihomoProfileSubscriptionsTab(
     }
   }
   LaunchedEffect(Unit) { reload() }
-  LaunchedEffect(items.any { it.refreshing }) {
-    if (items.any { it.refreshing }) {
-      while (true) {
-        delay(1000)
-        val loaded = loadMihomoSubscriptionItems(actions) ?: break
-        items = loaded
-        if (loaded.none { it.refreshing }) break
-      }
-    }
-  }
+  ObserveMihomoSubscriptionRefresh(items.any { it.refreshing }, actions) { items = it }
 
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     MihomoSectionCard(

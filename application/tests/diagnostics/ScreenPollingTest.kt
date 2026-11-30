@@ -14,8 +14,13 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 
+fun main() {
+  checkStudioPolling()
+  checkRefreshPolling()
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
-fun main() = runTest {
+private fun checkStudioPolling() = runTest {
   Dispatchers.setMain(StandardTestDispatcher(testScheduler))
   try {
     val owner = object : LifecycleOwner {
@@ -56,6 +61,41 @@ fun main() = runTest {
     reportLoop.join()
     portLoop.join()
     println("Construction polling: start, independent cadences, cancellation, resume and destroy passed")
+  } finally {
+    Dispatchers.resetMain()
+  }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun checkRefreshPolling() = runTest {
+  Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  try {
+    val owner = object : LifecycleOwner {
+      override val lifecycle = LifecycleRegistry.createUnsafe(this)
+    }
+    owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+    var reads = 0
+    val refresh = launch {
+      owner.lifecycle.pollUntilCompleteWhileStarted(1_000L) { ++reads < 2 }
+    }
+    runCurrent()
+    advanceTimeBy(2_500)
+    check(reads == 0) { "Subscription status was read before STARTED" }
+    owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+    runCurrent()
+    advanceTimeBy(1_100)
+    check(reads == 1)
+    owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+    runCurrent()
+    advanceTimeBy(4_000)
+    check(reads == 1) { "Status observation should pause without cancelling the daemon refresh" }
+    owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+    runCurrent()
+    advanceTimeBy(4_000)
+    check(reads == 2) { "Refreshing should resume and stop when the last subscription finishes" }
+    owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+    refresh.join()
+    println("Subscription status polling: pause, resume and completion passed")
   } finally {
     Dispatchers.resetMain()
   }

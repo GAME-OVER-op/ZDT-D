@@ -13,3 +13,10 @@ internal suspend fun Lifecycle.pollWhileStarted(intervalMs: Long, poll: suspend 
     }
   }
 }
+
+/** Return false after a final or failed read to stop the current observation. */
+internal suspend fun Lifecycle.pollUntilCompleteWhileStarted(intervalMs: Long, read: suspend () -> Boolean) {
+  repeatOnLifecycle(Lifecycle.State.STARTED) {
+    do { delay(intervalMs) } while (read())
+  }
+}

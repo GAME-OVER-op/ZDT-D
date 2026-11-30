@@ -46,6 +46,12 @@ against compiled `nonrootRelease` Kotlin classes and run
 the classpath. The test checks selection, consent ordering and the launch
 gate, not Android's permission activity or Quick Settings delivery.
 
+`nonroot-start/NonRootVpnLifecycleTest.kt` uses virtual time and a fake native
+runtime for Start/Stop ordering, delayed startup failures and service recreation.
+Compile it with `NonRootVpnLifecycle.kt` from the non-root sources and
+`NonRootVpnRuntime.kt` from the common sources using matching coroutines
+core/test JARs. Run `com.android.zdtd.service.NonRootVpnLifecycleTestKt`.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

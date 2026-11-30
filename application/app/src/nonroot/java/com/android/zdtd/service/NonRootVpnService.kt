@@ -22,8 +22,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,15 +38,29 @@ import org.json.JSONObject
  * kept under files/nonroot and every local listener is explicitly loopback-only.
  */
 class NonRootVpnService : VpnService() {
-  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val runtimeStore by lazy { NonRootRuntimeStore(applicationContext) }
   private val portRegistry by lazy { NonRootPortRegistry(applicationContext) }
-  private var runtimeJob: Job? = null
   private var tun: ParcelFileDescriptor? = null
   private val processes = mutableListOf<ManagedProcess>()
-  @Volatile private var hevStarted = false
-  @Volatile private var stopRequested = false
-  @Volatile private var desiredRunning = false
+  private var hevStarted = false
+  private var foreground = false
+  private val lifecycle = NonRootVpnLifecycle(
+    scope = serviceScope,
+    worker = Dispatchers.IO,
+    nativeLock = nativeRuntimeLock,
+    connect = {
+      NonRootVpnRuntime.clearLogs()
+      NonRootVpnRuntime.clearProfileFailures()
+      NonRootVpnRuntime.log(getString(R.string.non_root_log_preparing_runtime))
+      startNativeRuntime()
+    },
+    awaitFailure = ::awaitHevFailure,
+    disconnect = ::stopNativeRuntime,
+    onState = ::publishVpnState,
+    onStopRequested = { NonRootVpnRuntime.log(getString(R.string.non_root_log_stop_requested)) },
+    finishService = ::finishVpnService,
+  )
 
   override fun onCreate() {
     super.onCreate()
@@ -54,103 +71,48 @@ class NonRootVpnService : VpnService() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (intent?.action ?: ACTION_START) {
-      ACTION_STOP -> requestStop()
-      else -> requestStart()
+      ACTION_STOP -> lifecycle.stop(startId)
+      else -> {
+        if (!foreground) {
+          startForegroundCompat(buildNotification())
+          foreground = true
+        }
+        lifecycle.start(startId)
+      }
     }
     return START_NOT_STICKY
   }
 
   override fun onRevoke() {
-    requestStop()
-    super.onRevoke()
+    // This can arrive on a binder thread; the default stopSelf would bypass cleanup.
+    serviceScope.launch { lifecycle.stop() }
   }
 
   override fun onDestroy() {
-    runtimeJob?.cancel()
-    stopNativeRuntime()
-    serviceScope.cancel()
+    val cleanup = lifecycle.destroy()
+    if (cleanup == null) serviceScope.cancel()
+    else cleanup.invokeOnCompletion { serviceScope.cancel() }
     if (NonRootVpnRuntime.state.value != NonRootVpnState.ERROR) {
       NonRootVpnRuntime.update(NonRootVpnState.STOPPED)
     }
     super.onDestroy()
   }
 
-  private fun requestStart() {
-    desiredRunning = true
-    val current = NonRootVpnRuntime.state.value
-    if (current == NonRootVpnState.STARTING || current == NonRootVpnState.RUNNING) return
-    if (current == NonRootVpnState.STOPPING) {
-      // Let the active cleanup finish. Its completion path will immediately
-      // honor the latest desired state and start a fresh runtime.
-      return
-    }
-    launchStartRuntime()
-  }
-
-  private fun launchStartRuntime() {
-    if (!desiredRunning) return
-    stopRequested = false
-    startForegroundCompat(buildNotification())
-    runtimeJob?.cancel()
-    runtimeJob = serviceScope.launch {
-      NonRootVpnRuntime.clearLogs()
-      NonRootVpnRuntime.clearProfileFailures()
-      NonRootVpnRuntime.update(NonRootVpnState.STARTING)
-      NonRootVpnRuntime.log(getString(R.string.non_root_log_preparing_runtime))
-      try {
-        startNativeRuntime()
-        if (desiredRunning && !stopRequested) {
-          NonRootVpnRuntime.update(NonRootVpnState.RUNNING)
-          NonRootVpnRuntime.log(getString(R.string.non_root_log_vpn_running))
-        } else {
-          stopNativeRuntime(reportProgress = true)
-          NonRootVpnRuntime.update(NonRootVpnState.STOPPED)
-          NonRootVpnRuntime.log(getString(R.string.non_root_log_vpn_stopped))
-        }
-      } catch (_: CancellationException) {
-        // A STARTING -> STOP request cancels this job. The stop job owns cleanup.
-      } catch (t: Throwable) {
-        stopNativeRuntime()
-        val message = t.message ?: t.javaClass.simpleName
-        NonRootVpnRuntime.log(
-          getString(R.string.non_root_log_error, message),
-          NonRootRuntimeLogLevel.ERROR,
-        )
-        NonRootVpnRuntime.update(NonRootVpnState.ERROR, message)
-        desiredRunning = false
-        stopForegroundCompat()
-        stopSelf()
-      }
+  private fun publishVpnState(state: NonRootVpnState, error: String?) {
+    NonRootVpnRuntime.update(state, error)
+    when (state) {
+      NonRootVpnState.RUNNING -> NonRootVpnRuntime.log(getString(R.string.non_root_log_vpn_running))
+      NonRootVpnState.STOPPED -> NonRootVpnRuntime.log(getString(R.string.non_root_log_vpn_stopped))
+      NonRootVpnState.ERROR -> NonRootVpnRuntime.log(getString(R.string.non_root_log_error, error), NonRootRuntimeLogLevel.ERROR)
+      else -> Unit
     }
   }
 
-  private fun requestStop() {
-    desiredRunning = false
-    val current = NonRootVpnRuntime.state.value
-    if (current == NonRootVpnState.STOPPED) {
+  private fun finishVpnService(startId: Int) {
+    // Android may already have accepted a newer start not yet delivered to us.
+    if (stopSelfResult(startId) && foreground) {
       stopForegroundCompat()
-      stopSelf()
-      return
-    }
-    if (current == NonRootVpnState.STOPPING) return
-    stopRequested = true
-    NonRootVpnRuntime.update(NonRootVpnState.STOPPING)
-    NonRootVpnRuntime.log(getString(R.string.non_root_log_stop_requested))
-    runtimeJob?.cancel()
-    runtimeJob = serviceScope.launch {
-      stopNativeRuntime(reportProgress = true)
-      if (desiredRunning) {
-        // STOPPING -> START: cleanup completes first, then the newest user
-        // intent wins without racing old and new native processes. Clear the
-        // field first so launchStartRuntime() cannot cancel this cleanup job.
-        runtimeJob = null
-        launchStartRuntime()
-      } else {
-        NonRootVpnRuntime.update(NonRootVpnState.STOPPED)
-        NonRootVpnRuntime.log(getString(R.string.non_root_log_vpn_stopped))
-        stopForegroundCompat()
-        stopSelf()
-      }
+      foreground = false
     }
   }
 
@@ -179,14 +141,15 @@ class NonRootVpnService : VpnService() {
       NonRootWorkMode.CASCADE -> startCascade()
     }
 
+    currentCoroutineContext().ensureActive()
     NonRootVpnRuntime.log(getString(R.string.non_root_log_create_vpn_interface))
     val established = establishVpnInterface(appRoutingMode, appRoutingPackages)
       ?: error("VpnService.Builder.establish() returned null")
     tun = established
     val hevConfig = writeHevConfig(socksTarget)
     NonRootVpnRuntime.log(getString(R.string.non_root_log_start_component, "HEV"))
+    currentCoroutineContext().ensureActive()
     startHev(hevConfig, established.fd)
-    waitForHevRunning()
     NonRootVpnRuntime.log(getString(R.string.non_root_log_component_ready, "HEV"))
   }
 
@@ -461,6 +424,7 @@ class NonRootVpnService : VpnService() {
       cacheFile = File(runtimeStore.configsDir, "api_proxy_list.txt"),
       logFile = File(runtimeStore.logsDir, "api_proxy_check-$label.log"),
     )
+    currentCoroutineContext().ensureActive()
     if (!selectedApiProxy.isNullOrBlank()) operaArgs += listOf("-api-proxy", selectedApiProxy)
     val upstreamProxy = when (upstreamMode) {
       OPERA_UPSTREAM_BYEDPI -> "socks5://${NonRootPortRegistry.LOOPBACK}:$byedpiPort"
@@ -662,36 +626,17 @@ class NonRootVpnService : VpnService() {
     return file
   }
 
-  private suspend fun waitForHevRunning(timeoutMs: Long = 5_000) {
-    val deadline = System.currentTimeMillis() + timeoutMs
-    while (System.currentTimeMillis() < deadline) {
-      if (runCatching { HevBridge.isRunning() }.getOrDefault(false)) return
-      if (!hevStarted) error("HEV failed to start")
-      delay(50)
-    }
-    error("HEV did not enter running state")
-  }
-
   private fun startHev(config: File, fd: Int) {
     check(!hevStarted) { "HEV is already running" }
+    // The pinned JNI start creates its own worker and returns whether it was started.
+    check(HevBridge.start(config.absolutePath, fd)) { "HEV failed to start" }
     hevStarted = true
-    serviceScope.launch(Dispatchers.IO) {
-      var failureMessage: String? = null
-      runCatching { HevBridge.start(config.absolutePath, fd) }
-        .onFailure { failureMessage = it.message ?: "HEV failed" }
-      hevStarted = false
-      if (!stopRequested && NonRootVpnRuntime.state.value == NonRootVpnState.RUNNING) {
-        val message = failureMessage ?: "HEV stopped unexpectedly"
-        NonRootVpnRuntime.log(
-          getString(R.string.non_root_log_error, message),
-          NonRootRuntimeLogLevel.ERROR,
-        )
-        NonRootVpnRuntime.update(NonRootVpnState.ERROR, message)
-        stopNativeRuntime()
-        stopForegroundCompat()
-        stopSelf()
-      }
-    }
+    check(HevBridge.isRunning()) { "HEV failed to start" }
+  }
+
+  private suspend fun awaitHevFailure(): Nothing {
+    while (HevBridge.isRunning()) delay(1_000L)
+    error("HEV stopped unexpectedly")
   }
 
   @Synchronized
@@ -906,6 +851,7 @@ class NonRootVpnService : VpnService() {
     private const val CHANNEL_ID = "zdt_nonroot_vpn"
     private const val NOTIFICATION_ID = 92041
     private const val VPN_MTU = 1500
+    private val nativeRuntimeLock = Mutex()
 
     fun startIntent(context: android.content.Context): Intent =
       Intent(context, NonRootVpnService::class.java).setAction(ACTION_START)

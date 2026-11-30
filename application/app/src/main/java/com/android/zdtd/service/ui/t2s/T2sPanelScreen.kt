@@ -34,11 +34,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +70,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,16 +80,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.android.zdtd.service.R
 import com.android.zdtd.service.api.T2sApiClient
 import com.android.zdtd.service.api.T2sBackend
 import com.android.zdtd.service.api.T2sConnection
 import com.android.zdtd.service.api.T2sPollResult
 import com.android.zdtd.service.api.T2sPort
 import com.android.zdtd.service.api.T2sState
+import com.android.zdtd.service.ui.AdaptiveActionRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -216,7 +221,7 @@ fun T2sPanelScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            IconButton(onClick = onClose) { Icon(Icons.Filled.ArrowBack, contentDescription = null) }
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back)) }
             Column(Modifier.weight(1f)) {
               Text(title.ifBlank { "t2s" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
               Text(scope.ifBlank { "127.0.0.1:$port" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -385,7 +390,11 @@ private fun BackendsTab(modifier: Modifier, backends: List<T2sBackend>, onAdd: (
 
 @Composable
 private fun SettingsTab(modifier: Modifier, state: T2sState, poll: T2sPollResult?, onSetLimit: (Double) -> Unit) {
-  var limitText by remember(state.downloadLimitMbit) { mutableStateOf(if (state.downloadLimitMbit > 0.0) "%.2f".format(state.downloadLimitMbit) else "0") }
+  var limitText by rememberSaveable(state.downloadLimitMbit) {
+    val initial = state.downloadLimitMbit.takeIf { it.isFinite() && it >= 0.0 }
+    mutableStateOf(initial?.toBigDecimal()?.stripTrailingZeros()?.toPlainString().orEmpty())
+  }
+  val limit = remember(limitText) { parseDownloadLimit(limitText) }
   LazyColumn(
     modifier = modifier,
     contentPadding = PaddingValues(top = 14.dp, bottom = 32.dp),
@@ -394,9 +403,22 @@ private fun SettingsTab(modifier: Modifier, state: T2sState, poll: T2sPollResult
     item {
       PanelCard {
         Text("Лимиты", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          OutlinedTextField(value = limitText, onValueChange = { limitText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, modifier = Modifier.weight(1f), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), label = { Text("Download Mbit/s") }, supportingText = { Text("0 = без ограничения") })
-          Button(onClick = { onSetLimit(limitText.replace(',', '.').toDoubleOrNull() ?: 0.0) }) { Text("Сохранить") }
+        AdaptiveActionRow(
+          label = stringResource(R.string.common_save),
+          icon = Icons.Filled.Save,
+          enabled = limit != null,
+          onClick = { limit?.let(onSetLimit) },
+        ) { fieldModifier ->
+          OutlinedTextField(
+            value = limitText,
+            onValueChange = { limitText = it },
+            modifier = fieldModifier,
+            singleLine = true,
+            isError = limitText.isNotBlank() && limit == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            label = { Text("Mbit/s") },
+            supportingText = { Text(stringResource(R.string.non_root_t2s_download_limit)) },
+          )
         }
       }
     }

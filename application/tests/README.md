@@ -46,6 +46,10 @@ against compiled `nonrootRelease` Kotlin classes and run
 the classpath. The test checks selection, consent ordering and the launch
 gate, not Android's permission activity or Quick Settings delivery.
 
+`app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
+Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
+`BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.
+
 On Linux, `diagnostics/DpiProcessLifetimeTest.kt` exercises EOF and cancellation
 using local `sh` and `cat` children, without root or network. Set `COROUTINES_JAR`
 to the local `kotlinx-coroutines-core-jvm` JAR:

@@ -109,7 +109,23 @@ data class AppUpdateUiState(
   val needsUnknownSourcesPermission: Boolean = false,
 
   val errorText: String? = null,
+  // ViewModel-session state, kept with the banner so refresh/dismiss are atomic.
+  internal val dismissedBannerVersionCode: Int? = null,
 )
+
+internal fun AppUpdateUiState.dismissApkUpdateBanner(): AppUpdateUiState = copy(
+  bannerVisible = false,
+  errorText = null,
+  dismissedBannerVersionCode = remoteVersionCode ?: 0, // Legacy cached update without a version code.
+)
+
+internal fun AppUpdateUiState.showAvailableApkUpdate(manual: Boolean = false): AppUpdateUiState {
+  val dismissal = dismissedBannerVersionCode.takeUnless { manual }
+  return copy(
+    bannerVisible = dismissal != (remoteVersionCode ?: 0),
+    dismissedBannerVersionCode = dismissal,
+  )
+}
 
 sealed class AppUpdateEvent {
   data class OpenUrl(val url: String) : AppUpdateEvent()

@@ -573,7 +573,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app), ZdtdActions {
   @Volatile private var activeMainTabHint: String = "HOME"
 
   private var didInit: Boolean = false
-  private var appUpdateBannerDismissedThisSession: Boolean = false
   private var startedFromLauncher: Boolean = true
 
   private fun isSetupDone(): Boolean = _setup.value.step == SetupStep.DONE
@@ -1330,7 +1329,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app), ZdtdActions {
     val releaseAssetReady = releaseMeta?.assetReady == true && releaseHasApkAsset(releaseJson)
     val releaseReady = releaseVersionCode >= rc && releaseAssetReady
 
-    appUpdateBannerDismissedThisSession = false
     root.setAppUpdateLastCheckTs(now)
     root.setCachedAppUpdateAvailable(true)
     root.setCachedAppUpdateUrgent(urgent)
@@ -1354,7 +1352,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app), ZdtdActions {
       _appUpdate.update { it.copy(
         enabled = root.isAppUpdateCheckEnabled(),
         checking = false,
-        bannerVisible = !appUpdateBannerDismissedThisSession,
         urgent = urgent,
         localVersionName = localName,
         localVersionCode = localCode,
@@ -1365,7 +1362,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app), ZdtdActions {
         downloadUrl = null,
         releaseBuild = buildUi,
         errorText = null,
-      ) }
+      ).showAvailableApkUpdate(manual) }
       startReleaseBuildPolling()
       if (manual) toast(str(R.string.app_update_release_preparing_title))
       return
@@ -1376,7 +1373,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app), ZdtdActions {
     _appUpdate.update { it.copy(
       enabled = root.isAppUpdateCheckEnabled(),
       checking = false,
-      bannerVisible = !appUpdateBannerDismissedThisSession,
       urgent = urgent,
       localVersionName = localName,
       localVersionCode = localCode,
@@ -1396,7 +1392,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app), ZdtdActions {
         ),
       ),
       errorText = null,
-    ) }
+    ).showAvailableApkUpdate(manual) }
 
     if (manual) {
       toast(if (urgent) str(R.string.mv_auto_006) else str(R.string.mv_auto_007))
@@ -1463,7 +1459,6 @@ private fun restoreCachedAppUpdateState() {
   _appUpdate.update { it.copy(
     enabled = true,
     checking = false,
-    bannerVisible = true,
     urgent = urgent,
     localVersionName = localName,
     localVersionCode = localCode,
@@ -1482,8 +1477,8 @@ private fun restoreCachedAppUpdateState() {
       AppReleaseBuildUi()
     },
     errorText = null,
-  ) }
-  if (downloadUrl.isNullOrBlank()) {
+  ).showAvailableApkUpdate() }
+  if (downloadUrl.isNullOrBlank() && _appUpdate.value.bannerVisible) {
     startReleaseBuildPolling()
   }
 }
@@ -9486,8 +9481,7 @@ override fun applyStrategicVariant(programId: String, profile: String, file: Str
   }
 
   override fun dismissAppUpdateBanner() {
-    appUpdateBannerDismissedThisSession = true
-    _appUpdate.update { it.copy(bannerVisible = false, errorText = null) }
+    _appUpdate.update { it.dismissApkUpdateBanner() }
   }
 
   override fun startAppUpdateDownload() {

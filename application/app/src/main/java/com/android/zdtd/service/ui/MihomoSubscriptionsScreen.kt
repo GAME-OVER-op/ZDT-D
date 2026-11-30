@@ -404,6 +404,7 @@ fun SubscriptionsScreen(
   var deleting by remember { mutableStateOf<MihomoSubscriptionItemUi?>(null) }
   var busyId by remember { mutableStateOf<String?>(null) }
   var nodesFor by remember { mutableStateOf<MihomoSubscriptionItemUi?>(null) }
+  val nodeRequests = remember { SubscriptionNodesRequests() }
   var nodesData by remember { mutableStateOf(SubscriptionNodesUi()) }
   var nodesLoading by remember { mutableStateOf(false) }
   var importDraft by remember { mutableStateOf<SubscriptionImportDraft?>(null) }
@@ -440,11 +441,16 @@ fun SubscriptionsScreen(
   }
 
   fun openNodes(item: MihomoSubscriptionItemUi) {
+    val request = nodeRequests.begin()
     nodesFor = item
+    nodesData = SubscriptionNodesUi()
     nodesLoading = true
     scope.launch {
-      nodesData = loadSubscriptionNodes(actions, item.id) ?: SubscriptionNodesUi()
-      nodesLoading = false
+      val loaded = loadSubscriptionNodes(actions, item.id)
+      if (nodeRequests.accepts(request)) {
+        nodesData = loaded ?: SubscriptionNodesUi()
+        nodesLoading = false
+      }
     }
   }
 
@@ -633,14 +639,24 @@ fun SubscriptionsScreen(
       subscription = subscription,
       data = nodesData,
       loading = nodesLoading,
-      onDismiss = { if (!importSaving) nodesFor = null },
+      onDismiss = {
+        if (!importSaving) {
+          nodeRequests.dismiss()
+          nodesFor = null
+        }
+      },
       singBoxLxInstalled = singBoxLxInstalled,
       onImport = { node, target -> beginImport(subscription.id, node, target) },
       onBulkImport = { target -> beginBulkImport(subscription.id, nodesData, target) },
       onCopy = { node -> openNodeConfig(subscription, node) },
       onDetach = { link ->
         actions.deleteJsonPath("/api/subscription-links/${URLEncoder.encode(link.id, "UTF-8")}") { ok ->
-          if (ok) openNodes(subscription) else snack(context.getString(R.string.subscription_detach_failed))
+          if (ok) {
+            // A delayed detach response must not reopen a closed or different dialog.
+            nodesFor?.takeIf { it.id == subscription.id }?.let(::openNodes)
+          } else {
+            snack(context.getString(R.string.subscription_detach_failed))
+          }
         }
       },
     )

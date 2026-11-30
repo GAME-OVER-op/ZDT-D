@@ -10,6 +10,7 @@ kotlinc \
   application/app/src/main/java/com/android/zdtd/service/ui/ControlLayoutPolicy.kt \
   application/app/src/main/java/com/android/zdtd/service/ui/SetupLayoutPolicy.kt \
   application/app/src/main/java/com/android/zdtd/service/ui/LocalLogTail.kt \
+  application/app/src/main/java/com/android/zdtd/service/ui/SubscriptionNodesRequests.kt \
   application/app/src/main/java/com/android/zdtd/service/ui/t2s/DownloadLimitInput.kt \
   application/app/src/main/java/com/android/zdtd/service/ui/t2s/SpeedChartWindow.kt \
   application/tests/*Test.kt \
@@ -19,12 +20,13 @@ java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.AdaptiveActionFit
 java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.ControlLayoutPolicyTestKt
 java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.SetupLayoutPolicyTestKt
 java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.LocalLogTailTestKt
+java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.SubscriptionNodesRequestsTestKt
 java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.t2s.DownloadLimitInputTestKt
 java -cp /tmp/zdtd-host-checks.jar com.android.zdtd.service.ui.t2s.SpeedChartWindowTestKt
 ```
 
 These check the editor state, responsive action and window policies, local
-log-tail reads, limit input, and speed chart data window. They do not render
+log-tail reads, subscription request ordering, limit input, and speed chart data window. They do not render
 the Compose UI or exercise Android lifecycle events.
 
 `root-navigation/RootAppsRouteSaverTest.kt` is a separate JVM check for the

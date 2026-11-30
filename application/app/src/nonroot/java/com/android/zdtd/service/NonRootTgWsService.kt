@@ -30,7 +30,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 
 /** Foreground controller for the optional headless TGWS plugin in non-root mode. */
 class NonRootTgWsService : Service() {
@@ -186,8 +185,8 @@ class NonRootTgWsService : Service() {
         runCatching { remote.stop() }
         startPlugin(config, remote)
         NonRootTgWsRuntime.update(NonRootTgWsRuntimeState.RUNNING)
-      } catch (_: CancellationException) {
-        throw CancellationException()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
       } catch (t: Throwable) {
         val errorMessage = t.message ?: t.javaClass.simpleName
         BoundedLogWriter.appendLine(
@@ -247,7 +246,7 @@ class NonRootTgWsService : Service() {
     }
     try {
       remote.start(args.toTypedArray(), pluginCallback)
-      when (val result = withTimeout(START_CALLBACK_TIMEOUT_MS) { startup.await() }) {
+      when (val result = startup.awaitTgWsStartup(START_CALLBACK_TIMEOUT_MS, "TGWS plugin did not report startup")) {
         PluginStartupResult.Running -> Unit
         is PluginStartupResult.Error -> error(result.message)
       }
@@ -280,7 +279,7 @@ class NonRootTgWsService : Service() {
     pluginBound = bindService(intent, pluginConnection, Context.BIND_AUTO_CREATE)
     check(pluginBound) { "Unable to bind TGWS plugin service" }
     return try {
-      withTimeout(10_000L) { deferred.await() }
+      deferred.awaitTgWsStartup(10_000L, "TGWS plugin service did not connect")
     } finally {
       connectDeferred = null
     }

@@ -44,3 +44,8 @@ kotlinc -classpath "$COROUTINES_JAR" \
   -include-runtime -d /tmp/zdtd-dpi-check.jar
 java -cp "/tmp/zdtd-dpi-check.jar:$COROUTINES_JAR" com.android.zdtd.service.diagnostics.dpi.DpiProcessLifetimeTestKt
 ```
+
+With the same coroutines JAR, compile `diagnostics/TgWsStartupDeadlineTest.kt`
+with `application/app/src/nonroot/java/com/android/zdtd/service/TgWsStartupDeadline.kt`
+and run `com.android.zdtd.service.TgWsStartupDeadlineTestKt`. This checks local
+startup expiry versus external cancellation, not Android binder callbacks.

@@ -152,6 +152,12 @@ class NonRootViewModel(application: Application) : AndroidViewModel(application)
     _cascadeState.value = cascadeStore.updateProfile(profile)
   }
 
+  internal fun editOperaProfile(profileId: String, edit: (NonRootCascadeProfile) -> NonRootCascadeProfile?): Boolean {
+    val updated = cascadeStore.editOperaProfile(profileId, edit) ?: return false
+    _cascadeState.value = updated
+    return true
+  }
+
   fun setCascadeProfilePort(profileId: String, port: Int): Boolean {
     val updated = cascadeStore.setProfilePort(profileId, port) ?: return false
     _cascadeState.value = updated

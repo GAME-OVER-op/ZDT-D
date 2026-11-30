@@ -1,8 +1,6 @@
 package com.android.zdtd.service.ui
 
 import android.text.format.DateFormat
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -169,7 +167,6 @@ import com.android.zdtd.service.ui.vps.VpsTerminalScreen
 import com.android.zdtd.service.vps.VpsServiceKind
 import com.android.zdtd.service.vps.VpsViewModel
 import com.android.zdtd.service.vps.VpsConfigResult
-import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -206,6 +203,7 @@ fun NonRootApp(
   onDirectSelectedProfileChange: (String?) -> Unit,
   onCreateCascadeProfile: (String, String) -> Unit,
   onUpdateCascadeProfile: (NonRootCascadeProfile) -> Unit,
+  onEditOperaProfile: (String, (NonRootCascadeProfile) -> NonRootCascadeProfile?) -> Boolean,
   onAddCascadeServer: (String, String) -> Unit,
   onUpdateCascadeServer: (String, NonRootBackendServer) -> Unit,
   onMoveCascadeServer: (String, Int, Int) -> Unit,
@@ -343,6 +341,7 @@ fun NonRootApp(
               bottomContentPadding = bottomInset + 16.dp,
               profile = profile,
               onUpdateProfile = onUpdateCascadeProfile,
+              onEditOperaProfile = onEditOperaProfile,
               onAddServer = onAddCascadeServer,
               onUpdateServer = onUpdateCascadeServer,
               onMoveServer = onMoveCascadeServer,
@@ -2026,7 +2025,7 @@ internal fun NonRootByeDpiCard(
   port: Int,
   config: NonRootDirectOperaConfig,
   onPortChange: (Int) -> Boolean,
-  onConfigChange: (NonRootDirectOperaConfig) -> Unit,
+  onConfigChange: (NonRootDirectOperaConfig.() -> NonRootDirectOperaConfig) -> Unit,
 ) {
   var portText by remember(port) { mutableStateOf(port.toString()) }
   var portError by remember(port) { mutableStateOf(false) }
@@ -2087,7 +2086,7 @@ internal fun NonRootByeDpiCard(
 
       OutlinedTextField(
         value = config.byedpiStartArgs,
-        onValueChange = { onConfigChange(config.copy(byedpiStartArgs = it)) },
+        onValueChange = { text -> onConfigChange { copy(byedpiStartArgs = text) } },
         modifier = Modifier.fillMaxWidth(),
         label = { Text(stringResource(R.string.byedpi_start_args_title)) },
         supportingText = { Text(stringResource(R.string.byedpi_start_args_desc)) },
@@ -2096,7 +2095,7 @@ internal fun NonRootByeDpiCard(
       )
       OutlinedTextField(
         value = config.byedpiRestartArgs,
-        onValueChange = { onConfigChange(config.copy(byedpiRestartArgs = it)) },
+        onValueChange = { text -> onConfigChange { copy(byedpiRestartArgs = text) } },
         modifier = Modifier.fillMaxWidth(),
         label = { Text(stringResource(R.string.byedpi_restart_args_title)) },
         supportingText = { Text(stringResource(R.string.byedpi_restart_args_desc)) },
@@ -2122,7 +2121,7 @@ internal fun NonRootByeDpiCard(
         }
         Switch(
           checked = config.restartByedpiAfterOpera,
-          onCheckedChange = { onConfigChange(config.copy(restartByedpiAfterOpera = it)) },
+          onCheckedChange = { checked -> onConfigChange { copy(restartByedpiAfterOpera = checked) } },
           modifier = Modifier.nonRootFocusHighlight(RoundedCornerShape(18.dp)),
         )
       }
@@ -2135,48 +2134,16 @@ internal fun NonRootOperaProxyCard(
   port: Int,
   config: NonRootDirectOperaConfig,
   onPortChange: (Int) -> Boolean,
-  onConfigChange: (NonRootDirectOperaConfig) -> Unit,
+  onConfigChange: (NonRootDirectOperaConfig.() -> NonRootDirectOperaConfig) -> Unit,
+  onApiProxyChange: (String) -> Unit,
+  onChooseApiProxyFile: () -> Unit,
+  apiProxyImporting: Boolean,
+  apiProxyImportFailed: Boolean,
   descriptionRes: Int = R.string.non_root_direct_opera_desc,
 ) {
   var portText by remember(port) { mutableStateOf(port.toString()) }
   var portError by remember(port) { mutableStateOf(false) }
   var advancedExpanded by remember { mutableStateOf(false) }
-  var apiProxyImportFailed by remember { mutableStateOf(false) }
-  val context = LocalContext.current
-  val apiProxyFilePicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.OpenDocument(),
-  ) { uri ->
-    if (uri == null) return@rememberLauncherForActivityResult
-    apiProxyImportFailed = false
-    val importDir = File(context.filesDir, "nonroot/configs/api_proxy_imports").apply { mkdirs() }
-    val target = File(importDir, "api_proxy_${System.currentTimeMillis()}.txt")
-    runCatching {
-      val input = context.contentResolver.openInputStream(uri)
-        ?: error("Cannot open selected API proxy list")
-      input.use { source ->
-        target.outputStream().use { output ->
-          val buffer = ByteArray(8192)
-          var total = 0
-          while (true) {
-            val read = source.read(buffer)
-            if (read < 0) break
-            total += read
-            if (total > 1024 * 1024) error("API proxy list is too large")
-            output.write(buffer, 0, read)
-          }
-        }
-      }
-      if (target.length() <= 0L) error("API proxy list is empty")
-      val previous = config.apiProxy.trim()
-      if (previous.startsWith(importDir.absolutePath + File.separator)) {
-        runCatching { File(previous).delete() }
-      }
-      onConfigChange(config.copy(apiProxy = target.absolutePath))
-    }.onFailure {
-      target.delete()
-      apiProxyImportFailed = true
-    }
-  }
 
   Surface(
     modifier = Modifier.fillMaxWidth().animateContentSize(animationSpec = tween(220)),
@@ -2237,13 +2204,13 @@ internal fun NonRootOperaProxyCard(
                 modifier = Modifier.weight(1f),
                 selected = config.serverRegion == code,
                 label = stringResource(label),
-                onClick = { onConfigChange(config.copy(serverRegion = code)) },
+                onClick = { onConfigChange { copy(serverRegion = code) } },
               )
             }
           }
           OutlinedTextField(
             value = config.serverSni,
-            onValueChange = { onConfigChange(config.copy(serverSni = it)) },
+            onValueChange = { text -> onConfigChange { copy(serverSni = text) } },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("SNI") },
             placeholder = { Text(stringResource(R.string.operaproxy_sni_placeholder)) },
@@ -2251,7 +2218,7 @@ internal fun NonRootOperaProxyCard(
           )
           OutlinedTextField(
             value = config.overrideProxyAddress,
-            onValueChange = { onConfigChange(config.copy(overrideProxyAddress = it)) },
+            onValueChange = { text -> onConfigChange { copy(overrideProxyAddress = text) } },
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.operaproxy_sni_server_address)) },
             placeholder = { Text(stringResource(R.string.operaproxy_sni_server_address_placeholder)) },
@@ -2274,19 +2241,19 @@ internal fun NonRootOperaProxyCard(
                 modifier = Modifier.weight(1f),
                 selected = config.upstreamMode == OPERA_UPSTREAM_DIRECT,
                 label = stringResource(R.string.operaproxy_upstream_direct),
-                onClick = { onConfigChange(config.copy(upstreamMode = OPERA_UPSTREAM_DIRECT)) },
+                onClick = { onConfigChange { copy(upstreamMode = OPERA_UPSTREAM_DIRECT) } },
               )
               NonRootSmallChoice(
                 modifier = Modifier.weight(1f),
                 selected = config.upstreamMode == OPERA_UPSTREAM_BYEDPI,
                 label = stringResource(R.string.tab_byedpi),
-                onClick = { onConfigChange(config.copy(upstreamMode = OPERA_UPSTREAM_BYEDPI)) },
+                onClick = { onConfigChange { copy(upstreamMode = OPERA_UPSTREAM_BYEDPI) } },
               )
               NonRootSmallChoice(
                 modifier = Modifier.weight(1f),
                 selected = config.upstreamMode == OPERA_UPSTREAM_CUSTOM,
                 label = stringResource(R.string.operaproxy_upstream_custom),
-                onClick = { onConfigChange(config.copy(upstreamMode = OPERA_UPSTREAM_CUSTOM)) },
+                onClick = { onConfigChange { copy(upstreamMode = OPERA_UPSTREAM_CUSTOM) } },
               )
             }
             androidx.compose.animation.AnimatedVisibility(
@@ -2298,7 +2265,7 @@ internal fun NonRootOperaProxyCard(
                 !isValidOperaCustomProxy(config.customUpstreamProxy)
               OutlinedTextField(
                 value = config.customUpstreamProxy,
-                onValueChange = { onConfigChange(config.copy(customUpstreamProxy = it)) },
+                onValueChange = { text -> onConfigChange { copy(customUpstreamProxy = text) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.operaproxy_custom_proxy_title)) },
                 placeholder = { Text(stringResource(R.string.operaproxy_custom_proxy_placeholder)) },
@@ -2362,10 +2329,8 @@ internal fun NonRootOperaProxyCard(
           Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
               value = config.apiProxy,
-              onValueChange = {
-                apiProxyImportFailed = false
-                onConfigChange(config.copy(apiProxy = it))
-              },
+              onValueChange = onApiProxyChange,
+              readOnly = apiProxyImporting,
               modifier = Modifier.fillMaxWidth(),
               label = { Text("-api-proxy") },
               supportingText = {
@@ -2381,30 +2346,31 @@ internal fun NonRootOperaProxyCard(
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
             OutlinedButton(
-              onClick = { apiProxyFilePicker.launch(arrayOf("text/*", "application/octet-stream")) },
+              onClick = onChooseApiProxyFile,
+              enabled = !apiProxyImporting,
               modifier = Modifier
                 .fillMaxWidth()
-                .nonRootFocusHighlight(RoundedCornerShape(20.dp)),
+                .nonRootFocusHighlight(RoundedCornerShape(20.dp), !apiProxyImporting),
             ) {
-              Text(stringResource(R.string.non_root_opera_api_proxy_choose_file))
+              Text(stringResource(if (apiProxyImporting) R.string.common_loading else R.string.non_root_opera_api_proxy_choose_file))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               NonRootSmallChoice(
                 modifier = Modifier.weight(1f),
                 selected = config.serverSelection == "fastest",
                 label = "fastest",
-                onClick = { onConfigChange(config.copy(serverSelection = "fastest")) },
+                onClick = { onConfigChange { copy(serverSelection = "fastest") } },
               )
               NonRootSmallChoice(
                 modifier = Modifier.weight(1f),
                 selected = config.serverSelection == "random",
                 label = "random",
-                onClick = { onConfigChange(config.copy(serverSelection = "random")) },
+                onClick = { onConfigChange { copy(serverSelection = "random") } },
               )
             }
             OutlinedTextField(
               value = config.serverSelectionDlLimit,
-              onValueChange = { onConfigChange(config.copy(serverSelectionDlLimit = it)) },
+              onValueChange = { text -> onConfigChange { copy(serverSelectionDlLimit = text) } },
               modifier = Modifier.fillMaxWidth(),
               label = { Text("-server-selection-dl-limit") },
               supportingText = { Text(stringResource(R.string.opera_args_dl_limit_hint)) },
@@ -2413,7 +2379,7 @@ internal fun NonRootOperaProxyCard(
             )
             OutlinedTextField(
               value = config.serverSelectionTestUrl,
-              onValueChange = { onConfigChange(config.copy(serverSelectionTestUrl = it)) },
+              onValueChange = { text -> onConfigChange { copy(serverSelectionTestUrl = text) } },
               modifier = Modifier.fillMaxWidth(),
               label = { Text("-server-selection-test-url") },
               singleLine = true,
@@ -2421,7 +2387,7 @@ internal fun NonRootOperaProxyCard(
             )
             OutlinedTextField(
               value = config.initRetryInterval,
-              onValueChange = { onConfigChange(config.copy(initRetryInterval = it)) },
+              onValueChange = { text -> onConfigChange { copy(initRetryInterval = text) } },
               modifier = Modifier.fillMaxWidth(),
               label = { Text("-init-retry-interval") },
               supportingText = { Text(stringResource(R.string.opera_args_init_retry_hint)) },
@@ -2429,7 +2395,7 @@ internal fun NonRootOperaProxyCard(
             )
             OutlinedTextField(
               value = config.verbosity,
-              onValueChange = { onConfigChange(config.copy(verbosity = it)) },
+              onValueChange = { text -> onConfigChange { copy(verbosity = text) } },
               modifier = Modifier.fillMaxWidth(),
               label = { Text("-verbosity") },
               supportingText = { Text(stringResource(R.string.opera_args_verbosity_hint)) },
@@ -2438,7 +2404,7 @@ internal fun NonRootOperaProxyCard(
             )
             OutlinedTextField(
               value = config.apiUserAgent,
-              onValueChange = { onConfigChange(config.copy(apiUserAgent = it)) },
+              onValueChange = { text -> onConfigChange { copy(apiUserAgent = text) } },
               modifier = Modifier.fillMaxWidth(),
               label = { Text(stringResource(R.string.opera_args_ua_title)) },
               supportingText = { Text(stringResource(R.string.opera_args_ua_desc)) },
@@ -2446,7 +2412,7 @@ internal fun NonRootOperaProxyCard(
             )
             OutlinedTextField(
               value = config.bootstrapDns.joinToString("\n"),
-              onValueChange = { raw -> onConfigChange(config.copy(bootstrapDns = raw.lines().map { it.trim() })) },
+              onValueChange = { raw -> onConfigChange { copy(bootstrapDns = raw.lines().map { it.trim() }) } },
               modifier = Modifier.fillMaxWidth(),
               label = { Text(stringResource(R.string.opera_args_bootstrap_dns_title)) },
               supportingText = { Text(stringResource(R.string.opera_args_bootstrap_dns_desc)) },

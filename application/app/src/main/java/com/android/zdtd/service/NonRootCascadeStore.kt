@@ -187,6 +187,26 @@ class NonRootCascadeStore(context: Context) {
   fun updateProfile(profile: NonRootCascadeProfile): NonRootCascadeState {
     val current = load()
     val old = current.profiles.firstOrNull { it.id == profile.id } ?: return current
+    return persistProfile(current, old, profile)
+  }
+
+  @Synchronized
+  internal fun editOperaProfile(
+    profileId: String,
+    edit: (NonRootCascadeProfile) -> NonRootCascadeProfile?,
+  ): NonRootCascadeState? {
+    val current = load()
+    val old = current.profiles.firstOrNull { it.id == profileId && it.toolId == NonRootCascadeProfile.TOOL_OPERA_PROXY }
+      ?: return null
+    val edited = edit(old) ?: return null
+    return persistProfile(current, old, edited)
+  }
+
+  private fun persistProfile(
+    current: NonRootCascadeState,
+    old: NonRootCascadeProfile,
+    profile: NonRootCascadeProfile,
+  ): NonRootCascadeState {
     val tool = NonRootCascadeProfile.normalizeToolId(profile.toolId)
     val normalized = profile.copy(
       name = normalizedName(profile.name, tool),

@@ -64,6 +64,13 @@ compiled app classpath (for `BoundedLogWriter`). Run
 `com.android.zdtd.service.NonRootOperaApiProxyResolverTestKt`. File reads,
 downloads and candidate checks are substituted; no network is contacted.
 
+For local list import, compile
+`nonroot-start/opera-api-proxy/NonRootOperaApiProxyImportTest.kt` with
+`NonRootOperaApiProxyImport.kt` and the same coroutines core JAR. Run
+`com.android.zdtd.service.NonRootOperaApiProxyImportTestKt`. This checks file
+copying and cancellation on a worker thread, publication only after the copy
+closes, the 1 MiB limit, and preservation of the previous list after rejection.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

@@ -1,5 +1,7 @@
 package com.android.zdtd.service.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -47,6 +49,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +60,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,11 +73,15 @@ import com.android.zdtd.service.NonRootCascadeProfile
 import com.android.zdtd.service.NonRootCascadeRouteItem
 import com.android.zdtd.service.NonRootCascadeRouteItemType
 import com.android.zdtd.service.NonRootCascadeState
+import com.android.zdtd.service.NonRootDirectOperaConfig
 import com.android.zdtd.service.NonRootT2sConfig
 import com.android.zdtd.service.NonRootPortRegistry
 import com.android.zdtd.service.R
+import com.android.zdtd.service.importNonRootOperaApiProxyList
+import java.io.File
 import java.util.UUID
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun NonRootCascadeToolsContent(
@@ -335,6 +343,7 @@ internal fun NonRootCascadeProfileEditorScreen(
   bottomContentPadding: Dp,
   profile: NonRootCascadeProfile,
   onUpdateProfile: (NonRootCascadeProfile) -> Unit,
+  onEditOperaProfile: (String, (NonRootCascadeProfile) -> NonRootCascadeProfile?) -> Boolean,
   onAddServer: (String, String) -> Unit,
   onUpdateServer: (String, com.android.zdtd.service.NonRootBackendServer) -> Unit,
   onMoveServer: (String, Int, Int) -> Unit,
@@ -361,6 +370,37 @@ internal fun NonRootCascadeProfileEditorScreen(
   }
   val screenPadding = rememberAdaptiveScreenPadding()
   var nameText by remember(profile.id) { mutableStateOf(profile.name) }
+  val editConfig: (NonRootDirectOperaConfig.() -> NonRootDirectOperaConfig) -> Unit = { edit ->
+    onEditOperaProfile(profile.id) { current -> current.copy(operaConfig = current.operaConfig.edit()) }
+  }
+
+  // Keep the picker and copy alive when the card scrolls out of the lazy list.
+  val appContext = LocalContext.current.applicationContext
+  val importScope = rememberCoroutineScope()
+  var importInProgress by remember(profile.id) { mutableStateOf(false) }
+  var importFailed by remember(profile.id) { mutableStateOf(false) }
+  val apiProxyFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri == null || importInProgress) return@rememberLauncherForActivityResult
+    val expected = profile.operaConfig.apiProxy
+    importInProgress = true
+    importFailed = false
+    importScope.launch {
+      try {
+        importFailed = !importNonRootOperaApiProxyList(
+          importDir = File(appContext.filesDir, "nonroot/configs/api_proxy_imports"),
+          openSource = { appContext.contentResolver.openInputStream(uri) },
+          publish = { path ->
+            onEditOperaProfile(profile.id) { current ->
+              if (current.operaConfig.apiProxy != expected) null
+              else current.copy(operaConfig = current.operaConfig.copy(apiProxy = path))
+            }
+          },
+        )
+      } finally {
+        importInProgress = false
+      }
+    }
+  }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -421,7 +461,7 @@ internal fun NonRootCascadeProfileEditorScreen(
             singleLine = true,
           )
           Button(
-            onClick = { onUpdateProfile(profile.copy(name = nameText)) },
+            onClick = { onEditOperaProfile(profile.id) { it.copy(name = nameText) } },
             enabled = nameText.trim().isNotEmpty() && nameText.trim() != profile.name,
             modifier = Modifier
               .fillMaxWidth()
@@ -441,7 +481,14 @@ internal fun NonRootCascadeProfileEditorScreen(
         port = profile.port,
         config = profile.operaConfig,
         onPortChange = { onPortChange(profile.id, it) },
-        onConfigChange = { onUpdateProfile(profile.copy(operaConfig = it)) },
+        onConfigChange = editConfig,
+        onApiProxyChange = { text ->
+          importFailed = false
+          editConfig { copy(apiProxy = text) }
+        },
+        onChooseApiProxyFile = { apiProxyFilePicker.launch(arrayOf("text/*", "application/octet-stream")) },
+        apiProxyImporting = importInProgress,
+        apiProxyImportFailed = importFailed,
         descriptionRes = R.string.non_root_profile_opera_desc,
       )
     }
@@ -456,7 +503,7 @@ internal fun NonRootCascadeProfileEditorScreen(
           port = profile.byedpiPort,
           config = profile.operaConfig,
           onPortChange = { onByeDpiPortChange(profile.id, it) },
-          onConfigChange = { onUpdateProfile(profile.copy(operaConfig = it)) },
+          onConfigChange = editConfig,
         )
       }
     }

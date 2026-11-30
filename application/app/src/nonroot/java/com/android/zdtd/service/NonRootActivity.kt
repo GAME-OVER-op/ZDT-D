@@ -127,6 +127,7 @@ class NonRootActivity : AppCompatActivity() {
             onDirectSelectedProfileChange = vm::setDirectSelectedProfile,
             onCreateCascadeProfile = vm::createCascadeProfile,
             onUpdateCascadeProfile = vm::updateCascadeProfile,
+            onEditOperaProfile = vm::editOperaProfile,
             onAddCascadeServer = vm::addCascadeServer,
             onUpdateCascadeServer = vm::updateCascadeServer,
             onMoveCascadeServer = vm::moveCascadeServer,

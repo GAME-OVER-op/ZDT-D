@@ -71,10 +71,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.android.zdtd.service.R
 import com.android.zdtd.service.LocalWebPanelActivity
 import com.android.zdtd.service.ZdtdActions
 import com.android.zdtd.service.api.ApiModels
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -2295,20 +2297,25 @@ fun MihomoProfileScreen(
   val program = programs.firstOrNull { it.id == "mihomo" }
   val prof = program?.profiles?.firstOrNull { it.name == profile }
   val basePath = remember(profile) { mihomoProfilePath(profile) }
+  val configPath = "$basePath/config"
+  val yamlSessions = viewModel<MihomoYamlEditorViewModel>().sessions
 
   var selectedTab by rememberSaveable(profile) { mutableIntStateOf(0) }
-  var loading by remember(profile) { mutableStateOf(true) }
+  var loading by remember(profile, actions) { mutableStateOf(true) }
   var tunText by remember(profile) { mutableStateOf("tun20") }
   var mixedPortText by remember(profile) { mutableStateOf("17890") }
   var logLevel by remember(profile) { mutableStateOf("info") }
   var tun2socksLogLevel by remember(profile) { mutableStateOf("info") }
   var syncedSetting by remember(profile) { mutableStateOf(MihomoSettingUi()) }
   var settingInitialized by remember(profile) { mutableStateOf(false) }
-  var yamlDraft by remember(profile) { mutableStateOf(MihomoYamlDraft()) }
+  var yamlDraft by remember(profile, actions) { mutableStateOf(MihomoYamlDraft()) }
   val displayedYamlDraft = yamlDraft
   val yamlText = displayedYamlDraft.text
-  var yamlLoading by remember(profile) { mutableStateOf(true) }
-  var yamlSaving by remember(profile) { mutableStateOf(false) }
+  var yamlWriter by remember(profile, actions) { mutableStateOf<MihomoYamlWrites?>(null) }
+  var yamlLoadFailed by remember(profile, actions) { mutableStateOf(false) }
+  var yamlLoadAttempt by remember(profile, actions) { mutableIntStateOf(0) }
+  val yamlLoading = yamlWriter == null && !yamlLoadFailed
+  var yamlSaving by remember(profile, actions) { mutableStateOf(false) }
   var selectedApps by remember(profile) { mutableStateOf(emptySet<String>()) }
   var appCount by remember(profile) { mutableStateOf(0) }
   var usedVpnTuns by remember(profile) { mutableStateOf(emptySet<String>()) }
@@ -2319,55 +2326,67 @@ fun MihomoProfileScreen(
   var pendingExpanded by rememberSaveable(profile) { mutableStateOf(false) }
   var mihomoWebPanelChecking by remember(profile) { mutableStateOf(false) }
   var selectedSubscriptionIds by remember(profile) { mutableStateOf(emptySet<String>()) }
-  val yamlWrites = remember(profile, actions) {
-    MihomoYamlWrites(
-      savedText = { yamlDraft.savedText },
-      normalize = { text -> sanitizeMihomoUserConfigYaml(rewriteMihomoExplicitIpv4Conflicts(text, usedVpnIpv4Cidrs)) },
-      write = { text, done -> actions.saveText("$basePath/config", text, done) },
-      onBusy = { yamlSaving = it },
-    )
-  }
 
   fun showSnack(msg: String) {
     scope.launch { snackHost.showSnackbar(msg) }
   }
 
-  fun reload() {
-    loading = true
-    yamlLoading = true
-    settingInitialized = false
-    scope.launch {
-      val usedTuns = loadUsedVpnTunNames(actions, programs, excludeProgramId = "mihomo", excludeProfile = profile)
-      val loaded = parseMihomoSetting(awaitLoadJsonMihomo(actions, "$basePath/setting"))
-      val setting = if (isVpnTunNameUsed(loaded.tun, usedTuns)) loaded.copy(tun = nextFreeVpnTunName(usedTuns, startAt = 20)) else loaded
-      val ports = loadUsedMihomoMixedPorts(actions, programs, excludeProfile = profile)
-      val controllerPorts = loadUsedMihomoControllerPorts(actions, programs, excludeProfile = profile)
-      val usedIpv4 = loadUsedVpnIpv4Cidrs(actions, programs, excludeProgramId = "mihomo", excludeProfile = profile)
-      val apps = parsePkgList(awaitLoadTextMihomo(actions, "$basePath/apps/user").orEmpty())
-      val cfg = awaitLoadTextMihomo(actions, "$basePath/config").orEmpty().ifBlank {
-        rewriteMihomoExplicitIpv4Conflicts(mihomoSampleConfig(profile, nextFreeMihomoControllerPort(controllerPorts)), usedIpv4)
-      }
+  LaunchedEffect(profile, actions) {
+    val usedTuns = loadUsedVpnTunNames(actions, programs, excludeProgramId = "mihomo", excludeProfile = profile)
+    val loaded = parseMihomoSetting(awaitLoadJsonMihomo(actions, "$basePath/setting"))
+    val setting = if (isVpnTunNameUsed(loaded.tun, usedTuns)) loaded.copy(tun = nextFreeVpnTunName(usedTuns, startAt = 20)) else loaded
+    val ports = loadUsedMihomoMixedPorts(actions, programs, excludeProfile = profile)
+    val controllerPorts = loadUsedMihomoControllerPorts(actions, programs, excludeProfile = profile)
+    val usedIpv4 = loadUsedVpnIpv4Cidrs(actions, programs, excludeProgramId = "mihomo", excludeProfile = profile)
+    val apps = parsePkgList(awaitLoadTextMihomo(actions, "$basePath/apps/user").orEmpty())
 
-      usedVpnTuns = usedTuns
-      usedMihomoPorts = ports
-      usedMihomoControllerPorts = controllerPorts
-      usedVpnIpv4Cidrs = usedIpv4
-      syncedSetting = loaded
-      tunText = setting.tun
-      mixedPortText = setting.mixedPort.toString()
-      logLevel = setting.logLevel
-      tun2socksLogLevel = setting.tun2socksLogLevel
-      selectedSubscriptionIds = setting.subscriptions.toSet()
-      settingInitialized = true
-      selectedApps = apps
-      appCount = apps.size
-      yamlDraft = yamlDraft.copy(text = cfg, savedText = cfg)
-      loading = false
-      yamlLoading = false
-    }
+    usedVpnTuns = usedTuns
+    usedMihomoPorts = ports
+    usedMihomoControllerPorts = controllerPorts
+    usedVpnIpv4Cidrs = usedIpv4
+    syncedSetting = loaded
+    tunText = setting.tun
+    mixedPortText = setting.mixedPort.toString()
+    logLevel = setting.logLevel
+    tun2socksLogLevel = setting.tun2socksLogLevel
+    selectedSubscriptionIds = setting.subscriptions.toSet()
+    settingInitialized = true
+    selectedApps = apps
+    appCount = apps.size
+    loading = false
   }
 
-  LaunchedEffect(profile) { reload() }
+  LaunchedEffect(configPath, actions, loading, yamlLoadAttempt) {
+    if (loading) return@LaunchedEffect
+    val release = yamlSessions.acquire(configPath)
+    var writer: MihomoYamlWrites? = null
+    try {
+      // The JSON endpoint can distinguish a successful empty config from a failed read.
+      val response = awaitLoadJsonMihomo(actions, configPath)
+      val contents = response?.takeIf { it.optBoolean("ok", true) }?.opt("content") as? String
+      if (contents == null) {
+        yamlLoadFailed = true
+        return@LaunchedEffect
+      }
+      val usedIpv4 = usedVpnIpv4Cidrs
+      val cfg = contents.ifBlank {
+        val template = mihomoSampleConfig(profile, nextFreeMihomoControllerPort(usedMihomoControllerPorts))
+        rewriteMihomoExplicitIpv4Conflicts(template, usedIpv4)
+      }
+      yamlDraft = MihomoYamlDraft(text = cfg)
+      writer = MihomoYamlWrites(
+        initialText = cfg,
+        normalize = { text -> sanitizeMihomoUserConfigYaml(rewriteMihomoExplicitIpv4Conflicts(text, usedIpv4)) },
+        write = { text, done -> actions.saveText(configPath, text, done) },
+        onBusy = { yamlSaving = it },
+        release = release,
+      )
+      yamlWriter = writer
+      awaitCancellation()
+    } finally {
+      writer?.close() ?: release()
+    }
+  }
 
   val tunNameConflict = remember(tunText, usedVpnTuns) { isVpnTunNameUsed(tunText, usedVpnTuns) }
   val tunValid = remember(tunText, tunNameConflict) { isValidMihomoTun(tunText) && !tunNameConflict }
@@ -2418,10 +2437,11 @@ fun MihomoProfileScreen(
   fun writeYamlConfig(
     edits: List<MihomoYamlEdit>,
     submittedRevision: Long,
+    afterSuccess: (() -> Unit)? = null,
     onResult: (MihomoYamlWriteResult.Attempt) -> Unit,
   ) {
-    if (yamlLoading) return
-    yamlWrites.enqueue(edits) { result ->
+    val writer = yamlWriter ?: return
+    writer.enqueue(edits, afterSuccess) { result ->
       when (result) {
         MihomoYamlWriteResult.Conflict -> showSnack(context.getString(R.string.mihomo_yaml_save_conflict))
         is MihomoYamlWriteResult.Attempt -> {
@@ -2462,10 +2482,9 @@ fun MihomoProfileScreen(
       is MihomoYamlEdit.Document -> "save-failed-document"
       is MihomoYamlEdit.Sections -> "save-failed-${edit.keys.sorted().joinToString(",")}"
     }
-    writeYamlConfig(listOf(edit), displayedYamlDraft.revision) { result ->
+    writeYamlConfig(listOf(edit), displayedYamlDraft.revision, afterSuccess) { result ->
       if (result.ok) {
         removePendingChange(id)
-        afterSuccess?.invoke()
         if (notify) showSnack(context.getString(R.string.saved_apply_after_restart))
       } else {
         val detail = failureDetail ?: context.getString(R.string.mihomo_save_failed_unknown_reason)
@@ -2589,6 +2608,17 @@ fun MihomoProfileScreen(
         }
       }
     }
+    if (yamlLoadFailed) {
+      Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(stringResource(R.string.load_failed))
+          OutlinedButton(onClick = {
+            yamlLoadFailed = false
+            yamlLoadAttempt++
+          }) { Text(stringResource(R.string.retry)) }
+        }
+      }
+    }
 
     if (mihomoIpv4SelfOverlap || mihomoIpv4Conflict) {
       Surface(
@@ -2605,8 +2635,8 @@ fun MihomoProfileScreen(
       }
     }
 
-    // Do not let an editor autosave from the placeholder before config.yaml loads.
-    if (!yamlLoading || selectedTab == 0 || selectedTab == 8 || selectedTab == 9) when (selectedTab) {
+    // Keep YAML editors unavailable until a fresh config read succeeds.
+    if (yamlWriter != null || selectedTab == 0 || selectedTab == 8 || selectedTab == 9) when (selectedTab) {
       0 -> MihomoGeneralTab(
         profile = profile,
         tunText = tunText,

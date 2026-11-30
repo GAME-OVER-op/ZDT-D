@@ -25,7 +25,7 @@ private class FakeYamlDaemon {
     private set
 
   private val writes = MihomoYamlWrites(
-    savedText = { draft.savedText },
+    initialText = sample,
     normalize = { it.trimEnd() + "\n" },
     write = { text, done -> submitted += text; waiting.addLast(Put(text, done)) },
     onBusy = { busy += it },

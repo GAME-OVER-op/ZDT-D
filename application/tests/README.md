@@ -83,8 +83,14 @@ ordering of multiple writes to the daemon.
 For ordering, compile `mihomo/MihomoYamlWritesTest.kt` with
 `ui/MihomoYamlDraft.kt`, `ui/MihomoYamlSections.kt`, and `ui/MihomoYamlWrites.kt`
 from the app sources. Run `com.android.zdtd.service.ui.MihomoYamlWritesTestKt`.
-The fake daemon covers concurrent submissions from different sections, failed
-writes and retries, stale full documents, and preservation of raw drafts.
+Include the coroutines core JAR. The fake daemon covers concurrent submissions
+from different sections, failed writes and retries, stale full documents, and
+preservation of raw drafts.
+
+Add `mihomo/MihomoYamlReopenTest.kt` and matching coroutines test/core JARs and
+run `com.android.zdtd.service.ui.MihomoYamlReopenTestKt`. It simulates committed
+writes with delayed acknowledgements, closing/reopening a profile, and a failed
+read followed by a retry. It does not exercise Compose navigation or the daemon.
 
 On Linux, `diagnostics/DpiProcessLifetimeTest.kt` exercises EOF and cancellation
 using local `sh` and `cat` children, without root or network. Set `COROUTINES_JAR`

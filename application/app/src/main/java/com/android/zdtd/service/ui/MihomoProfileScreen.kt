@@ -88,6 +88,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Locale
 import kotlin.coroutines.resume
+import kotlin.reflect.KProperty
 
 private data class MihomoProfileInfo(
   val name: String,
@@ -3508,6 +3509,26 @@ private fun MihomoDashboardTab(
   }
 }
 
+private class MihomoYamlListEditor(itemsInYaml: List<String>) {
+  private var draft by mutableStateOf(MihomoYamlListDraft(itemsInYaml))
+
+  operator fun getValue(thisRef: Any?, property: KProperty<*>): List<String> = draft.items
+  operator fun setValue(thisRef: Any?, property: KProperty<*>, items: List<String>) {
+    draft = draft.copy(items = items)
+  }
+
+  fun observe(items: List<String>) { draft = draft.observe(items) }
+  fun canSubmit(candidate: List<String>): Boolean = draft.canSubmit(candidate)
+  fun markSubmitted(items: List<String>) { draft = draft.afterSubmit(items) }
+}
+
+@Composable
+private fun rememberMihomoYamlListEditor(itemsInYaml: List<String>): MihomoYamlListEditor {
+  val editor = remember { MihomoYamlListEditor(itemsInYaml) }
+  LaunchedEffect(itemsInYaml) { editor.observe(itemsInYaml) }
+  return editor
+}
+
 @Composable
 private fun MihomoProxiesBuilderTab(
   yamlText: String,
@@ -3515,12 +3536,12 @@ private fun MihomoProxiesBuilderTab(
   onQueuePendingChange: (String) -> Unit,
 ) {
   val sectionText = remember(yamlText) { extractTopLevelYamlSection(yamlText, "proxies") }
-  var blocks by remember(sectionText) { mutableStateOf(parseYamlListBlocks(sectionText).map { it.raw }) }
+  val itemsInYaml = remember(sectionText) { parseYamlListBlocks(sectionText).map { it.raw } }
+  val editor = rememberMihomoYamlListEditor(itemsInYaml)
+  var blocks by editor
   var editIndex by remember { mutableStateOf<Int?>(null) }
   var showAdd by remember { mutableStateOf(false) }
-  var lastSavedSection by remember(sectionText) { mutableStateOf(sectionText.trimEnd()) }
   val parsed = remember(blocks) { parseYamlListBlocks(buildYamlListSection("proxies", blocks)) }
-  val serializedSection = remember(blocks) { buildYamlListSection("proxies", blocks).trimEnd() }
   val defaultGroupProxyNames = remember(yamlText) {
     parseYamlListBlocks(extractTopLevelYamlSection(yamlText, "proxy-groups"))
       .map { readMihomoGroupDraft(it.raw) }
@@ -3530,11 +3551,13 @@ private fun MihomoProxiesBuilderTab(
       .orEmpty()
   }
 
-  LaunchedEffect(serializedSection) {
-    if (serializedSection == lastSavedSection.trimEnd()) return@LaunchedEffect
+  LaunchedEffect(blocks) {
+    val candidate = blocks
+    if (!editor.canSubmit(candidate)) return@LaunchedEffect
     delay(MIHOMO_AUTOSAVE_DELAY_MS)
-    onSaveYaml(mihomoYamlSection("proxies", serializedSection))
-    lastSavedSection = serializedSection
+    if (!editor.canSubmit(candidate)) return@LaunchedEffect
+    onSaveYaml(mihomoYamlSection("proxies", buildYamlListSection("proxies", candidate)))
+    editor.markSubmitted(candidate)
   }
 
   if (showAdd) {
@@ -3618,10 +3641,12 @@ private fun MihomoProxiesBuilderTab(
             extraActionLabel = if (item.name.isNotBlank() && item.name != "Unnamed" && item.name !in defaultGroupProxyNames) stringResource(R.string.mihomo_add_to_proxy_group) else null,
             onExtraAction = if (item.name.isNotBlank() && item.name != "Unnamed" && item.name !in defaultGroupProxyNames) {
               {
+                val candidate = blocks
+                val section = buildYamlListSection("proxies", candidate)
                 onSaveYaml(MihomoYamlEdit.Sections(setOf("proxies", "proxy-groups")) { latest ->
-                  addMihomoProxyToDefaultGroup(replaceTopLevelYamlSection(latest, "proxies", serializedSection), item.name)
+                  addMihomoProxyToDefaultGroup(replaceTopLevelYamlSection(latest, "proxies", section), item.name)
                 })
-                lastSavedSection = serializedSection
+                editor.markSubmitted(candidate)
               }
             } else null,
           )
@@ -3838,18 +3863,20 @@ private fun MihomoGroupsBuilderTab(yamlText: String, onSaveYaml: (MihomoYamlEdit
   val sectionText = remember(yamlText) { extractTopLevelYamlSection(yamlText, "proxy-groups") }
   val policyNames = remember(yamlText) { mihomoGroupPolicyNamesFromYaml(yamlText) }
   val providerNames = remember(yamlText) { proxyProviderNamesFromYaml(yamlText) }
-  var blocks by remember(sectionText) { mutableStateOf(parseYamlListBlocks(sectionText).map { sanitizeMihomoGroupRaw(it.raw) }) }
+  val itemsInYaml = remember(sectionText) { parseYamlListBlocks(sectionText).map { sanitizeMihomoGroupRaw(it.raw) } }
+  val editor = rememberMihomoYamlListEditor(itemsInYaml)
+  var blocks by editor
   var editIndex by remember { mutableStateOf<Int?>(null) }
   var showAdd by remember { mutableStateOf(false) }
-  var lastSavedSection by remember(sectionText) { mutableStateOf(sectionText.trimEnd()) }
   val parsed = remember(blocks) { parseYamlListBlocks(buildYamlListSection("proxy-groups", blocks)) }
-  val serializedSection = remember(blocks) { buildYamlListSection("proxy-groups", blocks).trimEnd() }
 
-  LaunchedEffect(serializedSection) {
-    if (serializedSection == lastSavedSection.trimEnd()) return@LaunchedEffect
+  LaunchedEffect(blocks) {
+    val candidate = blocks
+    if (!editor.canSubmit(candidate)) return@LaunchedEffect
     delay(MIHOMO_AUTOSAVE_DELAY_MS)
-    onSaveYaml(mihomoYamlSection("proxy-groups", serializedSection))
-    lastSavedSection = serializedSection
+    if (!editor.canSubmit(candidate)) return@LaunchedEffect
+    onSaveYaml(mihomoYamlSection("proxy-groups", buildYamlListSection("proxy-groups", candidate)))
+    editor.markSubmitted(candidate)
   }
 
   if (showAdd) {
@@ -4247,19 +4274,20 @@ private fun MihomoEditGroupDialog(initialRaw: String, policyNames: List<String>,
 @Composable
 private fun MihomoRulesBuilderTab(yamlText: String, onSaveYaml: (MihomoYamlEdit.Sections) -> Unit) {
   val sectionText = remember(yamlText) { extractTopLevelYamlSection(yamlText, "rules") }
-  var rules by remember(sectionText) {
-    mutableStateOf(sectionText.lines().drop(1).map { it.trim() }.filter { it.startsWith("- ") }.map { it.removePrefix("- ").trim() })
-  }
+  val itemsInYaml = remember(sectionText) { readMihomoRuleBuilderItems(sectionText) }
+  val editor = rememberMihomoYamlListEditor(itemsInYaml)
+  var rules by editor
   var editIndex by remember { mutableStateOf<Int?>(null) }
   var showAdd by remember { mutableStateOf(false) }
-  var lastSavedSection by remember(sectionText) { mutableStateOf(sectionText.trimEnd()) }
-  val serializedSection = remember(rules) { "rules:\n" + rules.joinToString("\n") { "  - $it" } + "\n" }
 
-  LaunchedEffect(serializedSection) {
-    if (serializedSection.trimEnd() == lastSavedSection.trimEnd()) return@LaunchedEffect
+  LaunchedEffect(rules) {
+    val candidate = rules
+    if (!editor.canSubmit(candidate)) return@LaunchedEffect
     delay(MIHOMO_AUTOSAVE_DELAY_MS)
-    onSaveYaml(mihomoYamlSection("rules", serializedSection))
-    lastSavedSection = serializedSection.trimEnd()
+    if (!editor.canSubmit(candidate)) return@LaunchedEffect
+    val section = "rules:\n" + candidate.joinToString("\n") { "  - $it" } + "\n"
+    onSaveYaml(mihomoYamlSection("rules", section))
+    editor.markSubmitted(candidate)
   }
 
   if (showAdd) MihomoAddRuleDialog(onDismiss = { showAdd = false }, onAdd = { rule -> rules = rules + rule; showAdd = false })
@@ -4364,31 +4392,34 @@ private fun MihomoAddRuleDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) 
 private fun MihomoProvidersBuilderTab(yamlText: String, onSaveYaml: (MihomoYamlEdit.Sections) -> Unit) {
   val initialProxySection = remember(yamlText) { extractTopLevelYamlSection(yamlText, "proxy-providers") }
   val initialRuleSection = remember(yamlText) { extractTopLevelYamlSection(yamlText, "rule-providers") }
-  var proxyBlocks by remember(initialProxySection) { mutableStateOf(parseProviderBlocks(initialProxySection).map { it.raw }) }
-  var ruleBlocks by remember(initialRuleSection) { mutableStateOf(parseProviderBlocks(initialRuleSection).map { it.raw }) }
+  val proxyEditor = rememberMihomoYamlListEditor(remember(initialProxySection) { parseProviderBlocks(initialProxySection).map { it.raw } })
+  val ruleEditor = rememberMihomoYamlListEditor(remember(initialRuleSection) { parseProviderBlocks(initialRuleSection).map { it.raw } })
+  var proxyBlocks by proxyEditor
+  var ruleBlocks by ruleEditor
   var editProxyIndex by remember { mutableStateOf<Int?>(null) }
   var editRuleIndex by remember { mutableStateOf<Int?>(null) }
   var addProxy by remember { mutableStateOf(false) }
   var addRule by remember { mutableStateOf(false) }
-  var lastSavedProxySection by remember(initialProxySection) { mutableStateOf(initialProxySection.trimEnd()) }
-  var lastSavedRuleSection by remember(initialRuleSection) { mutableStateOf(initialRuleSection.trimEnd()) }
   val proxyProviders = remember(proxyBlocks) { parseProviderBlocks(buildProviderSection("proxy-providers", proxyBlocks)) }
   val ruleProviders = remember(ruleBlocks) { parseProviderBlocks(buildProviderSection("rule-providers", ruleBlocks)) }
-  val serializedProxySection = remember(proxyBlocks) { buildProviderSection("proxy-providers", proxyBlocks).trimEnd() }
-  val serializedRuleSection = remember(ruleBlocks) { buildProviderSection("rule-providers", ruleBlocks).trimEnd() }
 
-  LaunchedEffect(serializedProxySection, serializedRuleSection) {
+  LaunchedEffect(proxyBlocks, ruleBlocks) {
+    val pendingProxy = proxyBlocks
+    val pendingRule = ruleBlocks
+    if (!proxyEditor.canSubmit(pendingProxy) && !ruleEditor.canSubmit(pendingRule)) return@LaunchedEffect
+    delay(MIHOMO_AUTOSAVE_DELAY_MS)
+    val writeProxy = proxyEditor.canSubmit(pendingProxy)
+    val writeRule = ruleEditor.canSubmit(pendingRule)
     val changes = buildMap {
-      if (serializedProxySection != lastSavedProxySection) put("proxy-providers", serializedProxySection)
-      if (serializedRuleSection != lastSavedRuleSection) put("rule-providers", serializedRuleSection)
+      if (writeProxy) put("proxy-providers", buildProviderSection("proxy-providers", pendingProxy))
+      if (writeRule) put("rule-providers", buildProviderSection("rule-providers", pendingRule))
     }
     if (changes.isEmpty()) return@LaunchedEffect
-    delay(MIHOMO_AUTOSAVE_DELAY_MS)
     onSaveYaml(MihomoYamlEdit.Sections(changes.keys) { latest ->
       changes.entries.fold(latest) { yaml, (key, content) -> replaceTopLevelYamlSection(yaml, key, content) }
     })
-    lastSavedProxySection = serializedProxySection
-    lastSavedRuleSection = serializedRuleSection
+    if (writeProxy) proxyEditor.markSubmitted(pendingProxy)
+    if (writeRule) ruleEditor.markSubmitted(pendingRule)
   }
 
   if (addProxy) MihomoAddProviderDialog(ruleProvider = false, onDismiss = { addProxy = false }, onAdd = { raw -> proxyBlocks = proxyBlocks + raw; addProxy = false })

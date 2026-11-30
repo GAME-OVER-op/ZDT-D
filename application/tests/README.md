@@ -92,6 +92,11 @@ run `com.android.zdtd.service.ui.MihomoYamlReopenTestKt`. It simulates committed
 writes with delayed acknowledgements, closing/reopening a profile, and a failed
 read followed by a retry. It does not exercise Compose navigation or the daemon.
 
+Compile `mihomo/MihomoYamlListDraftTest.kt` with `ui/MihomoYamlListDraft.kt`
+and run `com.android.zdtd.service.ui.MihomoYamlListDraftTestKt`. It checks
+that rendering a section is not an edit, an older acknowledgement cannot
+replace a newer list, and provider lists have independent autosave decisions.
+
 On Linux, `diagnostics/DpiProcessLifetimeTest.kt` exercises EOF and cancellation
 using local `sh` and `cat` children, without root or network. Set `COROUTINES_JAR`
 to the local `kotlinx-coroutines-core-jvm` JAR:

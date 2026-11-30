@@ -99,6 +99,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -227,19 +229,9 @@ fun NonRootApp(
   val urnetworkCallbacks = remember(vpsViewModel) { UrnetworkUiCallbacks.from(vpsViewModel) }
   val context = LocalContext.current
   val nonRootLogsDir = remember(context) { NonRootRuntimeStore(context.applicationContext).logsDir.absolutePath }
-  var tab by remember { mutableStateOf(Tab.HOME) }
-  // Each nested page keeps its saveable state while navigating inside the shell.
-  val pageStateHolder = rememberSaveableStateHolder()
-  var showSettings by remember { mutableStateOf(false) }
+  var route by rememberSaveable(stateSaver = NonRootPageSaver) { mutableStateOf<NonRootPage>(NonRootPage.Main(Tab.HOME)) }
+  var showSettings by rememberSaveable { mutableStateOf(false) }
   var programLogTarget by remember { mutableStateOf<ProgramLogTarget?>(null) }
-  var cascadeProfileId by remember { mutableStateOf<String?>(null) }
-  var showT2sSettings by remember { mutableStateOf(false) }
-  var showTgWsSettings by remember { mutableStateOf(false) }
-  var showVps by remember { mutableStateOf(false) }
-  var vpsServerId by remember { mutableStateOf<String?>(null) }
-  var showVpsTerminal by remember { mutableStateOf(false) }
-  var vpsServiceKind by remember { mutableStateOf<VpsServiceKind?>(null) }
-  var vpsProfileId by remember { mutableStateOf<String?>(null) }
   var pendingVpsImport by remember { mutableStateOf<Pair<VpsConfigResult, String>?>(null) }
   val wideLayout = rememberUseNonRootWideLayout()
   val television = rememberIsTelevision()
@@ -252,26 +244,26 @@ fun NonRootApp(
   val showProfileFailureAttention = hasProfileFailures &&
     (vpnState == NonRootVpnState.STARTING || vpnState == NonRootVpnState.RUNNING)
 
-  LaunchedEffect(workMode) {
-    if (workMode == NonRootWorkMode.DIRECT && tab == Tab.STATS) tab = Tab.HOME
+  val requestedPage = route
+  val editedProfile = (requestedPage as? NonRootPage.Profile)?.let { page -> cascadeState.profiles.firstOrNull { it.id == page.id } }
+  val currentPage = when {
+    requestedPage is NonRootPage.Profile && editedProfile == null -> NonRootPage.Main(Tab.APPS)
+    workMode == NonRootWorkMode.DIRECT && requestedPage == NonRootPage.Main(Tab.STATS) -> NonRootPage.Main(Tab.HOME)
+    else -> requestedPage
+  }
+  val tab = (currentPage as? NonRootPage.Main)?.tab ?: Tab.APPS
+  LaunchedEffect(requestedPage, currentPage) {
+    if (requestedPage != currentPage && route == requestedPage) route = currentPage
   }
 
-  BackHandler(enabled = showSettings || cascadeProfileId != null || showT2sSettings || showTgWsSettings || showVps || tab != Tab.HOME) {
-    when {
-      showSettings -> showSettings = false
-      cascadeProfileId != null -> cascadeProfileId = null
-      showT2sSettings -> showT2sSettings = false
-      showTgWsSettings -> showTgWsSettings = false
-      vpsProfileId != null -> vpsProfileId = null
-      vpsServiceKind != null -> vpsServiceKind = null
-      showVpsTerminal -> showVpsTerminal = false
-      vpsServerId != null -> vpsServerId = null
-      showVps -> showVps = false
-      else -> tab = Tab.HOME
-    }
+  BackHandler(enabled = showSettings || currentPage != NonRootPage.Main(Tab.HOME)) {
+    if (showSettings) showSettings = false else route = currentPage.parent()
   }
 
   Box(modifier = Modifier.fillMaxSize()) {
+    // Preserve page state while navigating, but not dialogs and unsaved forms on recreation.
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+    val pageStateHolder = rememberSaveableStateHolder()
     Box(
       modifier = Modifier
         .fillMaxSize()
@@ -295,41 +287,21 @@ fun NonRootApp(
           },
         ),
     ) {
-    val editedProfile = cascadeProfileId?.let { id -> cascadeState.profiles.firstOrNull { it.id == id } }
-    val pageKey = when {
-      editedProfile != null -> "profile:${editedProfile.id}"
-      showT2sSettings -> "t2s"
-      showTgWsSettings -> "tgws"
-      showVps && vpsProfileId != null && vpsServerId != null && vpsServiceKind != null -> "vps-profile:${vpsServerId}:${vpsServiceKind!!.wireId}:${vpsProfileId}"
-      showVps && vpsServiceKind != null && vpsServerId != null -> "vps-service:${vpsServerId}:${vpsServiceKind!!.wireId}"
-      showVps && showVpsTerminal && vpsServerId != null -> "vps-terminal:${vpsServerId}"
-      showVps && vpsServerId != null -> "vps-server:${vpsServerId}"
-      showVps -> "vps"
-      else -> "tab:${tab.name}"
-    }
-    val currentTitle = when {
-      editedProfile != null -> stringResource(R.string.non_root_profile_settings)
-      showT2sSettings -> stringResource(R.string.non_root_t2s_settings)
-      showTgWsSettings -> stringResource(R.string.tgws_basic_title)
-      showVps && showVpsTerminal -> stringResource(R.string.vps_terminal_title)
-      showVps -> stringResource(R.string.vps_servers_title)
-      else -> when (tab) {
+    val currentTitle = when (currentPage) {
+      is NonRootPage.Profile -> stringResource(R.string.non_root_profile_settings)
+      NonRootPage.T2s -> stringResource(R.string.non_root_t2s_settings)
+      NonRootPage.TgWs -> stringResource(R.string.tgws_basic_title)
+      is NonRootPage.VpsTerminal -> stringResource(R.string.vps_terminal_title)
+      is NonRootPage.Main -> when (currentPage.tab) {
         Tab.HOME -> stringResource(R.string.app_name)
         Tab.STATS -> stringResource(R.string.nav_stats)
         Tab.APPS -> stringResource(R.string.nav_programs)
         Tab.SUPPORT -> stringResource(R.string.nav_support)
       }
+      else -> stringResource(R.string.vps_servers_title)
     }
-    val currentBackAction: (() -> Unit)? = when {
-      editedProfile != null -> ({ cascadeProfileId = null })
-      showT2sSettings -> ({ showT2sSettings = false })
-      showTgWsSettings -> ({ showTgWsSettings = false })
-      vpsProfileId != null -> ({ vpsProfileId = null })
-      vpsServiceKind != null -> ({ vpsServiceKind = null })
-      showVpsTerminal -> ({ showVpsTerminal = false })
-      vpsServerId != null -> ({ vpsServerId = null })
-      showVps -> ({ showVps = false })
-      else -> null
+    val currentBackAction: (() -> Unit)? = if (currentPage is NonRootPage.Main) null else {
+      { route = currentPage.parent() }
     }
     val currentLogsAction: (() -> Unit)? = editedProfile?.let { profile ->
       {
@@ -344,14 +316,14 @@ fun NonRootApp(
         )
       }
     }
-    val topLevelNavigationVisible = editedProfile == null && !showT2sSettings && !showTgWsSettings && !showVps
+    val topLevelNavigationVisible = currentPage is NonRootPage.Main
     AnimatedContent(
-      targetState = pageKey,
+      targetState = currentPage,
       modifier = Modifier
         .fillMaxSize()
         .padding(end = if (wideLayout) 104.dp else 0.dp),
       transitionSpec = {
-        val forward = nonRootPageOrder(targetState) > nonRootPageOrder(initialState)
+        val forward = targetState.order() > initialState.order()
         val enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { width ->
           if (forward) width / 6 else -width / 6
         }
@@ -362,11 +334,10 @@ fun NonRootApp(
       },
       label = "nonRootPageTransition",
     ) { page ->
-      pageStateHolder.SaveableStateProvider(key = page) {
+      pageStateHolder.SaveableStateProvider(key = page.stateKey()) {
       when {
-        page.startsWith("profile:") -> {
-          val id = page.substringAfter("profile:")
-          cascadeState.profiles.firstOrNull { it.id == id }?.let { profile ->
+        page is NonRootPage.Profile -> {
+          cascadeState.profiles.firstOrNull { it.id == page.id }?.let { profile ->
             NonRootCascadeProfileEditorScreen(
               topContentPadding = topContentPadding,
               bottomContentPadding = bottomInset + 16.dp,
@@ -383,7 +354,7 @@ fun NonRootApp(
             )
           }
         }
-        page == "t2s" -> NonRootT2sSettingsScreen(
+        page == NonRootPage.T2s -> NonRootT2sSettingsScreen(
           topContentPadding = topContentPadding,
           bottomContentPadding = bottomInset + 16.dp,
           state = cascadeState,
@@ -391,7 +362,7 @@ fun NonRootApp(
           onRouteChange = onCascadeRouteChange,
           onUpdateProfile = onUpdateCascadeProfile,
         )
-        page == "tgws" -> NonRootTgWsSettingsScreen(
+        page == NonRootPage.TgWs -> NonRootTgWsSettingsScreen(
           topContentPadding = topContentPadding,
           bottomContentPadding = bottomInset + 16.dp,
           config = tgWsConfig,
@@ -403,40 +374,40 @@ fun NonRootApp(
           onInstallOrUpdatePlugin = onInstallOrUpdateTgWsPlugin,
           onRefreshPlugin = onRefreshTgWsPlugin,
         )
-        page == "vps" -> VpsServersScreen(
+        page == NonRootPage.Vps -> VpsServersScreen(
           viewModel = vpsViewModel,
-          onOpenServer = { vpsServerId = it },
+          onOpenServer = { route = NonRootPage.VpsServer(it) },
           topContentPadding = topContentPadding,
           bottomContentPadding = bottomInset + 16.dp,
         )
-        page.startsWith("vps-server:") -> VpsServerDetailsScreen(
-          serverId = vpsServerId.orEmpty(),
+        page is NonRootPage.VpsServer -> VpsServerDetailsScreen(
+          serverId = page.serverId,
           viewModel = vpsViewModel,
-          onOpenService = { vpsServiceKind = it },
-          onOpenTerminal = { showVpsTerminal = true },
-          topContentPadding = topContentPadding,
-          bottomContentPadding = bottomInset + 16.dp,
-          urnetworkCallbacks = urnetworkCallbacks,
-        )
-        page.startsWith("vps-terminal:") -> VpsTerminalScreen(
-          serverId = vpsServerId.orEmpty(),
-          viewModel = vpsViewModel,
-          topContentPadding = topContentPadding,
-          bottomContentPadding = bottomInset + 16.dp,
-        )
-        page.startsWith("vps-service:") -> VpsServiceScreen(
-          serverId = vpsServerId.orEmpty(),
-          kind = vpsServiceKind ?: VpsServiceKind.HYSTERIA2,
-          viewModel = vpsViewModel,
-          onOpenProfile = { vpsProfileId = it },
+          onOpenService = { route = NonRootPage.VpsService(page.serverId, it) },
+          onOpenTerminal = { route = NonRootPage.VpsTerminal(page.serverId) },
           topContentPadding = topContentPadding,
           bottomContentPadding = bottomInset + 16.dp,
           urnetworkCallbacks = urnetworkCallbacks,
         )
-        page.startsWith("vps-profile:") -> VpsProfileScreen(
-          serverId = vpsServerId.orEmpty(),
-          kind = vpsServiceKind ?: VpsServiceKind.HYSTERIA2,
-          profileId = vpsProfileId.orEmpty(),
+        page is NonRootPage.VpsTerminal -> VpsTerminalScreen(
+          serverId = page.serverId,
+          viewModel = vpsViewModel,
+          topContentPadding = topContentPadding,
+          bottomContentPadding = bottomInset + 16.dp,
+        )
+        page is NonRootPage.VpsService -> VpsServiceScreen(
+          serverId = page.serverId,
+          kind = page.kind,
+          viewModel = vpsViewModel,
+          onOpenProfile = { route = NonRootPage.VpsProfile(page.serverId, page.kind, it) },
+          topContentPadding = topContentPadding,
+          bottomContentPadding = bottomInset + 16.dp,
+          urnetworkCallbacks = urnetworkCallbacks,
+        )
+        page is NonRootPage.VpsProfile -> VpsProfileScreen(
+          serverId = page.serverId,
+          kind = page.kind,
+          profileId = page.profileId,
           viewModel = vpsViewModel,
           onNonRootImport = { server, profile, result ->
             pendingVpsImport = result to listOfNotNull(server?.name, profile?.name)
@@ -445,7 +416,7 @@ fun NonRootApp(
           topContentPadding = topContentPadding,
           bottomContentPadding = bottomInset + 16.dp,
         )
-        page == "tab:HOME" -> NonRootHomeScreen(
+        page == NonRootPage.Main(Tab.HOME) -> NonRootHomeScreen(
           topContentPadding = topContentPadding,
           bottomContentPadding = bottomContentPadding,
           vpnState = vpnState,
@@ -457,14 +428,14 @@ fun NonRootApp(
           onRequestFullVersion = onRequestFullVersion,
           wideLayout = wideLayout,
         )
-        page == "tab:STATS" -> NonRootStatsScreen(
+        page == NonRootPage.Main(Tab.STATS) -> NonRootStatsScreen(
           topContentPadding = topContentPadding,
           bottomContentPadding = bottomContentPadding,
           workMode = workMode,
           t2sApiPort = t2sApiPort,
           vpnState = vpnState,
         )
-        page == "tab:APPS" -> NonRootToolsScreen(
+        page == NonRootPage.Main(Tab.APPS) -> NonRootToolsScreen(
           topContentPadding = topContentPadding,
           bottomContentPadding = bottomContentPadding,
           workMode = workMode,
@@ -485,11 +456,11 @@ fun NonRootApp(
           onDeleteCascadeProfile = onDeleteCascadeProfile,
           onCascadeBackendModeChange = onCascadeBackendModeChange,
           onCascadeRouteChange = onCascadeRouteChange,
-          onOpenCascadeProfile = { cascadeProfileId = it },
-          onOpenT2sSettings = { showT2sSettings = true },
-          onOpenTgWs = { showTgWsSettings = true },
+          onOpenCascadeProfile = { route = NonRootPage.Profile(it) },
+          onOpenT2sSettings = { route = NonRootPage.T2s },
+          onOpenTgWs = { route = NonRootPage.TgWs },
           onInstallOrUpdateTgWsPlugin = onInstallOrUpdateTgWsPlugin,
-          onOpenVps = { showVps = true },
+          onOpenVps = { route = NonRootPage.Vps },
           onTgWsEnabledChange = { onTgWsConfigChange(tgWsConfig.copy(enabled = it)) },
           onOpenFailureLog = { profile ->
             programLogTarget = ProgramLogTarget(
@@ -507,6 +478,7 @@ fun NonRootApp(
           SupportScreen(topContentPadding = topContentPadding)
         }
       }
+    }
     }
 
     if (wideLayout) {
@@ -536,7 +508,7 @@ fun NonRootApp(
           toolsEntryFocusRequester = if (
             television && tab == Tab.APPS && (vpnState == NonRootVpnState.STOPPED || vpnState == NonRootVpnState.ERROR)
           ) toolsEntryFocusRequester else null,
-          onTabChange = { tab = it },
+          onTabChange = { route = NonRootPage.Main(it) },
         )
       }
     } else {
@@ -555,12 +527,12 @@ fun NonRootApp(
           tab = tab,
           showStats = workMode == NonRootWorkMode.CASCADE,
           showToolsWarning = showProfileFailureAttention && tab != Tab.APPS,
-          onTabChange = { tab = it },
+          onTabChange = { route = NonRootPage.Main(it) },
         )
       }
-      }
     }
-  }
+    }
+    }
 
   pendingVpsImport?.let { (result, sourceName) ->
     val toolId = when (result.kind) {
@@ -652,22 +624,6 @@ fun NonRootApp(
     }
   }
   }
-}
-
-private fun nonRootPageOrder(page: String): Int = when {
-  page == "tab:HOME" -> 0
-  page == "tab:STATS" -> 10
-  page == "tab:APPS" -> 20
-  page == "t2s" -> 30
-  page == "tgws" -> 30
-  page == "vps" -> 30
-  page.startsWith("vps-server:") -> 31
-  page.startsWith("vps-terminal:") -> 32
-  page.startsWith("vps-service:") -> 32
-  page.startsWith("vps-profile:") -> 33
-  page.startsWith("profile:") -> 30
-  page == "tab:SUPPORT" -> 40
-  else -> 20
 }
 
 @Composable

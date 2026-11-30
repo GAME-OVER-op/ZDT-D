@@ -33,6 +33,10 @@ Android and Compose dependencies, then run
 `com.android.zdtd.service.ui.RootAppsRouteSaverTestKt` with the Compose saveable
 runtime. It verifies the saved representation, not Android activity recreation.
 
+`nonroot-navigation/NonRootPageSaverTest.kt` checks the analogous non-root
+routes. Compile it with `NonRootPage.kt`, `NavModels.kt`, the VPS models and the
+Compose saveable runtime, then run `com.android.zdtd.service.ui.NonRootPageSaverTestKt`.
+
 On Linux, `diagnostics/DpiProcessLifetimeTest.kt` exercises EOF and cancellation
 using local `sh` and `cat` children, without root or network. Set `COROUTINES_JAR`
 to the local `kotlinx-coroutines-core-jvm` JAR:

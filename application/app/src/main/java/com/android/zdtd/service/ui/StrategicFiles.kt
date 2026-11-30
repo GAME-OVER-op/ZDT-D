@@ -106,13 +106,8 @@ private fun StrategicTextDirSection(
   var limitBytes by remember { mutableStateOf(200L * 1024L) }
   var listLoading by remember { mutableStateOf(true) }
 
-  var expanded by remember { mutableStateOf<String?>(null) }
-  var fileLoading by remember { mutableStateOf(false) }
-  var text by remember { mutableStateOf("") }
-  var lastLoadedText by remember { mutableStateOf("") }
-  var tooLarge by remember { mutableStateOf(false) }
-  var loadError by remember { mutableStateOf<String?>(null) }
-  var saving by remember { mutableStateOf(false) }
+  var editor by remember(dir) { mutableStateOf<StrategicTextEditorState?>(null) }
+  var saving by remember(dir) { mutableStateOf(false) }
 
   var showCreate by remember { mutableStateOf(false) }
 
@@ -221,35 +216,14 @@ private fun StrategicTextDirSection(
               modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                  if (expanded == f) {
-                    expanded = null
-                    text = ""
-                    lastLoadedText = ""
-                    tooLarge = false
-                    loadError = null
+                  if (editor?.file == f) {
+                    editor = null
                   } else {
-                    expanded = f
-                    text = ""
-                    lastLoadedText = ""
-                    tooLarge = false
-                    loadError = null
-
-                    val size = sizes[f] ?: -1L
-                    if (size >= 0 && size > limitBytes) {
-                      tooLarge = true
-                      fileLoading = false
-                    } else {
-                      fileLoading = true
+                    val opened = StrategicTextEditorState(f, tooLarge = (sizes[f] ?: -1L) > limitBytes)
+                    editor = opened
+                    if (!opened.tooLarge) {
                       actions.loadStrategicText(dir, f) { content ->
-                        if (content == null) {
-                          loadError = msgCantLoadFile
-                          text = ""
-                          lastLoadedText = ""
-                        } else {
-                          text = content
-                          lastLoadedText = content
-                        }
-                        fileLoading = false
+                        editor = editor?.afterLoad(opened, content, msgCantLoadFile)
                       }
                     }
                   }
@@ -279,11 +253,7 @@ private fun StrategicTextDirSection(
                       actions.deleteStrategicFile(dir, f) { ok ->
                         showSnack(if (ok) msgDeleted else msgDeleteFailed)
                         if (ok) {
-                          if (expanded == f) {
-                            expanded = null
-                            text = ""
-                            lastLoadedText = ""
-                          }
+                          if (editor?.file == f) editor = null
                           refresh()
                         }
                       }
@@ -314,11 +284,7 @@ private fun StrategicTextDirSection(
                       actions.deleteStrategicFile(dir, f) { ok ->
                         showSnack(if (ok) msgDeleted else msgDeleteFailed)
                         if (ok) {
-                          if (expanded == f) {
-                            expanded = null
-                            text = ""
-                            lastLoadedText = ""
-                          }
+                          if (editor?.file == f) editor = null
                           refresh()
                         }
                       }
@@ -328,11 +294,12 @@ private fun StrategicTextDirSection(
               }
             }
 
-            if (expanded == f) {
-              if (fileLoading) {
+            val opened = editor
+            if (opened != null && opened.file == f) {
+              if (opened.loading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
               } else {
-                if (tooLarge) {
+                if (opened.tooLarge) {
                   val size = sizes[f] ?: -1L
                   Text(
                     if (size >= 0) {
@@ -356,17 +323,22 @@ private fun StrategicTextDirSection(
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.fillMaxWidth().padding(8.dp)
                   )
-                } else if (loadError != null) {
+                } else if (opened.error != null) {
                   Text(
-                    loadError ?: stringResource(R.string.common_error),
+                    opened.error,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.fillMaxWidth().padding(8.dp)
                   )
                 } else {
                   OutlinedTextField(
-                    value = text,
-                    onValueChange = { if (allowEdit) text = it },
+                    value = opened.text,
+                    onValueChange = { value ->
+                      val current = editor
+                      if (allowEdit && !saving && current != null && current.isSameOpening(opened)) {
+                        editor = current.copy(text = value)
+                      }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 6,
                     maxLines = 18,
@@ -384,14 +356,17 @@ private fun StrategicTextDirSection(
                     ) {
                       Button(
                         onClick = {
-                          saving = true
-                          actions.saveStrategicText(dir, f, text) { ok ->
-                            saving = false
-                            if (ok) lastLoadedText = text
-                            showSnack(if (ok) msgSaved else msgSaveFailed)
+                          val request = editor
+                          if (!saving && request != null && request.isSameOpening(opened) && request.text != request.savedText) {
+                            saving = true
+                            actions.saveStrategicText(dir, request.file, request.text) { ok ->
+                              saving = false
+                              if (ok) editor = editor?.afterSave(request)
+                              showSnack(if (ok) msgSaved else msgSaveFailed)
+                            }
                           }
                         },
-                        enabled = !saving && text != lastLoadedText,
+                        enabled = !saving && opened.text != opened.savedText,
                         modifier = if (compactWidth) Modifier.fillMaxWidth() else Modifier,
                       ) { Text(stringResource(R.string.common_save)) }
                     }

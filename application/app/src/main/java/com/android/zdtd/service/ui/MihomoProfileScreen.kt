@@ -2352,8 +2352,9 @@ fun MihomoProfileScreen(
   var tun2socksLogLevel by remember(profile) { mutableStateOf("info") }
   var syncedSetting by remember(profile) { mutableStateOf(MihomoSettingUi()) }
   var settingInitialized by remember(profile) { mutableStateOf(false) }
-  var yamlText by remember(profile) { mutableStateOf("") }
-  var lastSavedYamlText by remember(profile) { mutableStateOf("") }
+  var yamlDraft by remember(profile) { mutableStateOf(MihomoYamlDraft()) }
+  val displayedYamlDraft = yamlDraft
+  val yamlText = displayedYamlDraft.text
   var yamlLoading by remember(profile) { mutableStateOf(true) }
   var yamlSaving by remember(profile) { mutableStateOf(false) }
   var selectedApps by remember(profile) { mutableStateOf(emptySet<String>()) }
@@ -2400,8 +2401,7 @@ fun MihomoProfileScreen(
       settingInitialized = true
       selectedApps = apps
       appCount = apps.size
-      yamlText = cfg
-      lastSavedYamlText = cfg
+      yamlDraft = yamlDraft.copy(text = cfg, savedText = cfg)
       loading = false
       yamlLoading = false
     }
@@ -2455,17 +2455,23 @@ fun MihomoProfileScreen(
     if (pendingChanges.isEmpty()) pendingExpanded = false
   }
 
-  fun savePendingChange(change: MihomoPendingChange, notify: Boolean = true) {
-    val sourceYaml = change.addProxyToDefaultGroup?.let { proxyName ->
-      addMihomoProxyToDefaultGroup(yamlText, proxyName)
-    } ?: change.yaml
+  fun writeYamlConfig(sourceYaml: String, submittedRevision: Long, onResult: (Boolean, String) -> Unit) {
     val normalizedText = sanitizeMihomoUserConfigYaml(rewriteMihomoExplicitIpv4Conflicts(sourceYaml, usedVpnIpv4Cidrs))
     yamlSaving = true
     actions.saveText("$basePath/config", normalizedText) { ok ->
       yamlSaving = false
+      yamlDraft = yamlDraft.afterSave(submittedRevision, normalizedText, ok)
+      onResult(ok, normalizedText)
+    }
+  }
+
+  fun savePendingChange(change: MihomoPendingChange, notify: Boolean = true) {
+    val submittedDraft = yamlDraft
+    val sourceYaml = change.addProxyToDefaultGroup?.let { proxyName ->
+      addMihomoProxyToDefaultGroup(submittedDraft.text, proxyName)
+    } ?: change.yaml
+    writeYamlConfig(sourceYaml, submittedDraft.revision) { ok, _ ->
       if (ok) {
-        yamlText = normalizedText
-        lastSavedYamlText = normalizedText
         removePendingChange(change.id)
         if (notify) showSnack(context.getString(R.string.saved_apply_after_restart))
       } else {
@@ -2476,19 +2482,15 @@ fun MihomoProfileScreen(
 
   fun saveAllPendingChanges() {
     if (pendingChanges.isEmpty()) return
-    var mergedYaml = yamlText
+    val submittedDraft = yamlDraft
+    var mergedYaml = submittedDraft.text
     pendingChanges.forEach { change ->
       mergedYaml = change.addProxyToDefaultGroup?.let { proxyName ->
         addMihomoProxyToDefaultGroup(mergedYaml, proxyName)
       } ?: change.yaml
     }
-    val normalizedText = sanitizeMihomoUserConfigYaml(rewriteMihomoExplicitIpv4Conflicts(mergedYaml, usedVpnIpv4Cidrs))
-    yamlSaving = true
-    actions.saveText("$basePath/config", normalizedText) { ok ->
-      yamlSaving = false
+    writeYamlConfig(mergedYaml, submittedDraft.revision) { ok, _ ->
       if (ok) {
-        yamlText = normalizedText
-        lastSavedYamlText = normalizedText
         pendingChanges = emptyList()
         pendingExpanded = false
         showSnack(context.getString(R.string.saved_apply_after_restart))
@@ -2499,18 +2501,14 @@ fun MihomoProfileScreen(
   }
 
   fun saveYaml(
-    newText: String = yamlText,
+    newText: String,
     notify: Boolean = true,
     afterSuccess: (() -> Unit)? = null,
     failureDetail: String? = null,
   ) {
-    val normalizedText = sanitizeMihomoUserConfigYaml(rewriteMihomoExplicitIpv4Conflicts(newText, usedVpnIpv4Cidrs))
-    yamlSaving = true
-    actions.saveText("$basePath/config", normalizedText) { ok ->
-      yamlSaving = false
+    // The tab may already have transformed the displayed draft (e.g. dashboard fixes).
+    writeYamlConfig(newText, displayedYamlDraft.revision) { ok, normalizedText ->
       if (ok) {
-        yamlText = normalizedText
-        lastSavedYamlText = normalizedText
         pendingChanges = pendingChanges.filter { it.yaml.trimEnd() != normalizedText.trimEnd() }
         afterSuccess?.invoke()
         if (notify) showSnack(context.getString(R.string.saved_apply_after_restart))
@@ -2682,9 +2680,9 @@ fun MihomoProfileScreen(
         profile = profile,
         yamlText = yamlText,
         usedControllerPorts = usedMihomoControllerPorts,
-        onYamlChange = { yamlText = it },
+        onYamlChange = { yamlDraft = yamlDraft.edit(it) },
         saving = yamlSaving,
-        hasChanges = yamlText != lastSavedYamlText,
+        hasChanges = displayedYamlDraft.hasChanges,
         onSaveYaml = { updated, failureDetail, clearUiAfterSave ->
           saveYaml(
             updated,
@@ -2692,7 +2690,10 @@ fun MihomoProfileScreen(
             afterSuccess = if (clearUiAfterSave) { { actions.clearMihomoProfileUi(profile) } } else null,
           )
         },
-        onRestoreSample = { yamlText = mihomoSampleConfig(profile, nextFreeMihomoControllerPort(usedMihomoControllerPorts)) },
+        onRestoreSample = {
+          val sample = mihomoSampleConfig(profile, nextFreeMihomoControllerPort(usedMihomoControllerPorts))
+          yamlDraft = yamlDraft.edit(sample)
+        },
       )
       3 -> MihomoRawSectionEditorTab(
         title = stringResource(R.string.mihomo_dns_title),

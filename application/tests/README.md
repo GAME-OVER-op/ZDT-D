@@ -61,6 +61,11 @@ and tests that an intentional Stop does not report a backend failure.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.
 
+Compile `mihomo/MihomoYamlDraftTest.kt` with `ui/MihomoYamlDraft.kt` from the
+app sources, then run `com.android.zdtd.service.ui.MihomoYamlDraftTestKt`.
+It checks the draft and saved baseline after a delayed callback, not the
+ordering of multiple writes to the daemon.
+
 On Linux, `diagnostics/DpiProcessLifetimeTest.kt` exercises EOF and cancellation
 using local `sh` and `cat` children, without root or network. Set `COROUTINES_JAR`
 to the local `kotlinx-coroutines-core-jvm` JAR:

@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.android.zdtd.service.R
 import com.android.zdtd.service.api.T2sApiClient
 import com.android.zdtd.service.api.T2sBackend
@@ -93,6 +94,7 @@ import com.android.zdtd.service.api.T2sPollResult
 import com.android.zdtd.service.api.T2sPort
 import com.android.zdtd.service.api.T2sState
 import com.android.zdtd.service.ui.AdaptiveActionRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -111,11 +113,11 @@ fun T2sPanelScreen(
   outerPadding: PaddingValues = PaddingValues(0.dp),
 ) {
   val snackHost = remember { SnackbarHostState() }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
   val coroutineScope = rememberCoroutineScope()
   val samples = remember { mutableStateListOf<SpeedSample>() }
   var selectedTab by remember { mutableIntStateOf(0) }
   var poll by remember { mutableStateOf<T2sPollResult?>(null) }
-  var lastState by remember { mutableStateOf<T2sState?>(null) }
   var lastPollMs by remember { mutableLongStateOf(0L) }
   var downBps by remember { mutableStateOf(0.0) }
   var upBps by remember { mutableStateOf(0.0) }
@@ -142,52 +144,65 @@ fun T2sPanelScreen(
     coroutineScope.launch { snackHost.showSnackbar(message) }
   }
 
-  LaunchedEffect(port) {
-    var lastSampleMs = 0L
-    while (isActive) {
-      val now = SystemClock.elapsedRealtime()
-      frameTimeMs.longValue = now
-      if (!firstLoad && now - lastSampleMs >= 100L) {
-        samples += SpeedSample(
-          timeMs = now,
-          downBps = chartDownBpsState.value.toDouble(),
-          upBps = chartUpBpsState.value.toDouble(),
-          active = chartActiveState.value.toInt(),
-        )
-        lastSampleMs = now
-        val cutoff = now - 65_000L
-        while (samples.size > 2 && samples.first().timeMs < cutoff) samples.removeAt(0)
-      }
-      delay(16L)
-    }
-  }
-
-  LaunchedEffect(port) {
-    while (isActive) {
-      try {
-        val next = withContext(Dispatchers.IO) { client.poll() }
-        val now = SystemClock.elapsedRealtime()
-        val prev = lastState
-        if (prev != null && lastPollMs > 0L) {
-          val dt = ((now - lastPollMs).coerceAtLeast(250L)).toDouble() / 1000.0
-          downBps = ((next.state.bytesDown - prev.bytesDown).coerceAtLeast(0L)).toDouble() / dt
-          upBps = ((next.state.bytesUp - prev.bytesUp).coerceAtLeast(0L)).toDouble() / dt
+  LaunchedEffect(lifecycle, port, client) {
+    lifecycle.runT2sPanelWhileStarted(
+      sampleChart = {
+        var lastSampleMs = 0L
+        while (isActive) {
+          val now = SystemClock.elapsedRealtime()
+          frameTimeMs.longValue = now
+          if (lastPollMs > 0L && now - lastSampleMs >= 100L) {
+            samples += SpeedSample(
+              timeMs = now,
+              downBps = chartDownBpsState.value.toDouble(),
+              upBps = chartUpBpsState.value.toDouble(),
+              active = chartActiveState.value.toInt(),
+            )
+            lastSampleMs = now
+            val cutoff = now - 65_000L
+            while (samples.size > 2 && samples.first().timeMs < cutoff) samples.removeAt(0)
+          }
+          delay(16L)
         }
-        poll = next
-        lastState = next.state
-        lastPollMs = now
-        errorText = null
-        firstLoad = false
-        if (samples.isEmpty()) {
-          samples += SpeedSample(timeMs = now, downBps = downBps, upBps = upBps, active = next.state.activeConnections)
+      },
+      pollStats = {
+        var previous: T2sState? = null
+        try {
+          while (isActive) {
+            try {
+              val next = withContext(Dispatchers.IO) { client.poll() }
+              val now = SystemClock.elapsedRealtime()
+              val prev = previous
+              if (prev != null) {
+                val dt = ((now - lastPollMs).coerceAtLeast(250L)).toDouble() / 1000.0
+                downBps = ((next.state.bytesDown - prev.bytesDown).coerceAtLeast(0L)).toDouble() / dt
+                upBps = ((next.state.bytesUp - prev.bytesUp).coerceAtLeast(0L)).toDouble() / dt
+              } else {
+                downBps = 0.0
+                upBps = 0.0
+              }
+              poll = next
+              previous = next.state
+              lastPollMs = now
+              errorText = null
+              firstLoad = false
+              if (samples.isEmpty()) {
+                samples += SpeedSample(timeMs = now, downBps = downBps, upBps = upBps, active = next.state.activeConnections)
+              }
+              delay(next.suggestedIntervalMs.coerceAtLeast(next.minIntervalMs))
+            } catch (cancelled: CancellationException) {
+              throw cancelled
+            } catch (t: Throwable) {
+              errorText = t.message ?: "t2s API недоступен"
+              firstLoad = false
+              delay(1500L)
+            }
+          }
+        } finally {
+          lastPollMs = 0L
         }
-        delay(next.suggestedIntervalMs.coerceAtLeast(next.minIntervalMs))
-      } catch (t: Throwable) {
-        errorText = t.message ?: "t2s API недоступен"
-        firstLoad = false
-        delay(1500L)
-      }
-    }
+      },
+    )
   }
 
   val state = poll?.state ?: T2sState()

@@ -66,3 +66,10 @@ With the same coroutines JAR, compile `diagnostics/TgWsStartupDeadlineTest.kt`
 with `application/app/src/nonroot/java/com/android/zdtd/service/TgWsStartupDeadline.kt`
 and run `com.android.zdtd.service.TgWsStartupDeadlineTestKt`. This checks local
 startup expiry versus external cancellation, not Android binder callbacks.
+
+`diagnostics/T2sPanelLifetimeTest.kt` simulates AndroidX lifecycle events with
+virtual time. Compile it with `ui/t2s/T2sPanelLifetime.kt` from the app sources
+and use the AndroidX lifecycle runtime (`classes.jar` from the AAR),
+`lifecycle-common-jvm`, `collection-jvm`, and matching coroutines core/test
+JARs on the classpath. Run
+`com.android.zdtd.service.ui.t2s.T2sPanelLifetimeTestKt`.

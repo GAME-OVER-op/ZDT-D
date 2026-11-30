@@ -2,7 +2,9 @@ use anyhow::{bail, Context, Result};
 use reqwest::{header::{HeaderName, HeaderValue}, Url};
 use serde_json::{json, Value as JsonValue};
 use sha2::{Digest, Sha256};
-use std::{fs, path::{Component, Path, PathBuf}};
+use std::{collections::HashMap, fs, path::{Component, Path, PathBuf}};
+
+use crate::programs::mihomo::{self, ActiveProfiles, ProfileSetting};
 
 use super::model::*;
 use super::storage::*;
@@ -236,11 +238,46 @@ pub fn get(id: &str) -> Result<Subscription> {
 pub fn list_view() -> Result<JsonValue> {
     let store = read_store()?;
     let links = read_links().unwrap_or_default();
+    Ok(list_view_with(
+        &store, &links, mihomo::read_active, mihomo::read_setting, read_status, is_refreshing,
+    ))
+}
+
+fn list_view_with(
+    store: &SubscriptionStore,
+    links: &SubscriptionLinks,
+    read_active: impl FnOnce() -> Result<ActiveProfiles>,
+    mut read_setting: impl FnMut(&str) -> Result<ProfileSetting>,
+    mut read_status: impl FnMut(&str) -> SubscriptionStatus,
+    mut is_refreshing: impl FnMut(&str) -> bool,
+) -> JsonValue {
+    if store.subscriptions.is_empty() {
+        return json!({"ok": true, "items": []});
+    }
+
+    let mut profiles_by_subscription = HashMap::<String, Vec<String>>::new();
+    // The active profile map is ordered by name and includes disabled profiles.
+    for name in read_active().unwrap_or_default().profiles.into_keys() {
+        let Ok(setting) = read_setting(&name) else { continue; };
+        for id in setting.subscriptions {
+            let profiles = profiles_by_subscription.entry(id).or_default();
+            // Repeated IDs in this setting can only repeat the last profile name.
+            if profiles.last() != Some(&name) {
+                profiles.push(name.clone());
+            }
+        }
+    }
+
+    let mut imported_counts = HashMap::<&str, usize>::new();
+    for link in links.links.values() {
+        *imported_counts.entry(link.subscription_id.as_str()).or_default() += 1;
+    }
+
     let mut items = Vec::<JsonValue>::new();
     for item in store.subscriptions.values() {
         let status = read_status(&item.id);
-        let profiles = crate::programs::mihomo::profiles_using_subscription(&item.id);
-        let imported_count = links.links.values().filter(|link| link.subscription_id == item.id).count();
+        let profiles = profiles_by_subscription.get(&item.id).map(Vec::as_slice).unwrap_or_default();
+        let imported_count = imported_counts.get(item.id.as_str()).copied().unwrap_or_default();
         items.push(json!({
             "id": item.id,
             "name": item.name,
@@ -261,7 +298,7 @@ pub fn list_view() -> Result<JsonValue> {
         }));
     }
     items.sort_by(|a, b| a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase().cmp(&b.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase()));
-    Ok(json!({"ok": true, "items": items}))
+    json!({"ok": true, "items": items})
 }
 
 pub fn full_view(id: &str) -> Result<JsonValue> {
@@ -358,7 +395,89 @@ pub(super) fn ensure_id(id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-  use super::preview_subscription_content;
+  use super::{list_view_with, preview_subscription_content, ActiveProfiles, ProfileSetting, SubscriptionLinks, SubscriptionStatus, SubscriptionStore};
+  use serde_json::json;
+  use std::collections::BTreeMap;
+
+  fn list_view_store() -> SubscriptionStore {
+    serde_json::from_value(json!({"subscriptions": {
+      "sub_a": {"id": "sub_a", "name": "Zulu", "url": ""},
+      "sub_b": {"id": "sub_b", "name": "alpha", "url": ""},
+      "sub_c": {"id": "sub_c", "name": "Bravo", "url": ""}
+    }})).unwrap()
+  }
+
+  #[test]
+  fn list_view_preserves_values_and_reads_each_profile_once() {
+    let store = list_view_store();
+    let link = |id, subscription_id, missing| json!({
+      "id": id, "subscription_id": subscription_id, "node_id": "node_1",
+      "target": "test", "profile": "test", "server_name": "test", "missing": missing
+    });
+    let links = serde_json::from_value(json!({"links": {
+      "one": link("one", "sub_a", false),
+      "two": link("two", "sub_a", true),
+      "three": link("three", "sub_b", false),
+      "stale": link("stale", "sub_deleted", true)
+    }})).unwrap();
+    let active: ActiveProfiles = serde_json::from_value(json!({"profiles": {
+      "Zulu": {"enabled": true}, "alpha": {"enabled": false}, "broken": {"enabled": true}
+    }})).unwrap();
+    let mut active_reads = 0;
+    let mut setting_reads = BTreeMap::new();
+    let status = SubscriptionStatus { server_count: 17, ..Default::default() };
+    let result = list_view_with(
+      &store, &links,
+      || { active_reads += 1; Ok(active.clone()) },
+      |name| {
+        *setting_reads.entry(name.to_owned()).or_insert(0) += 1;
+        let subscriptions = match name {
+          "Zulu" => vec!["sub_a", "sub_b", "sub_a"],
+          "alpha" => vec!["sub_a", "sub_deleted"],
+          _ => anyhow::bail!("broken setting"),
+        };
+        Ok(ProfileSetting { subscriptions: subscriptions.into_iter().map(str::to_owned).collect(), ..Default::default() })
+      },
+      |id| if id == "sub_a" { status.clone() } else { SubscriptionStatus::default() },
+      |id| id == "sub_b",
+    );
+
+    let row = |id, name, profiles, imported_count, status, refreshing| json!({
+      "id": id, "name": name, "url": "", "kind": "proxy", "target_path": "", "enabled": true,
+      "basic_enabled": false, "hwid_enabled": false, "hwid_mode": "header", "user_agent": "",
+      "update_interval_minutes": 60, "use_remote_interval": true,
+      "profiles": profiles, "imported_count": imported_count, "status": status, "refreshing": refreshing
+    });
+    assert_eq!(result, json!({"ok": true, "items": [
+      row("sub_b", "alpha", vec!["Zulu"], 1, SubscriptionStatus::default(), true),
+      row("sub_c", "Bravo", vec![], 0, SubscriptionStatus::default(), false),
+      row("sub_a", "Zulu", vec!["Zulu", "alpha"], 2, status, false)
+    ]}));
+    assert_eq!(setting_reads, BTreeMap::from([("Zulu".into(), 1), ("alpha".into(), 1), ("broken".into(), 1)]));
+    assert_eq!(active_reads, 1);
+  }
+
+  #[test]
+  fn list_view_empty_does_not_read_mihomo() {
+    let result = list_view_with(
+      &SubscriptionStore::default(), &SubscriptionLinks::default(),
+      || panic!("must not initialize Mihomo"), |_| panic!("must not read settings"),
+      |_| panic!("must not read status"), |_| panic!("must not check refreshing"),
+    );
+    assert_eq!(result, json!({"ok": true, "items": []}));
+  }
+
+  #[test]
+  fn list_view_ignores_unreadable_mihomo_active() {
+    let result = list_view_with(
+      &list_view_store(), &SubscriptionLinks::default(),
+      || anyhow::bail!("unreadable active"), |_| panic!("must not read settings"),
+      |_| SubscriptionStatus::default(), |_| false,
+    );
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(items.iter().all(|item| item["profiles"] == json!([])));
+  }
 
   #[test]
   fn previews_xray_json_outbounds() {

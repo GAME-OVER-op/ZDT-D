@@ -1938,67 +1938,67 @@ private fun LandscapeShellContent(
       .windowInsetsPadding(WindowInsets.safeDrawing),
   ) {
     Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(end = if (chatPlugin.fallback) 148.dp else 104.dp),
+      modifier = Modifier.fillMaxSize(),
     ) {
-      LandscapeContentHeader(
-        title = title,
-        canGoBack = canGoBack,
-        onBack = onBack,
-        onTitleClick = onTitleClick,
-        isHome = tab == Tab.HOME,
-      )
-      AppUpdateBanner(
-        state = appUpdate,
-        onDismiss = actions::dismissAppUpdateBanner,
-        onUpdate = {
-          if (appUpdate.downloading) actions.cancelAppUpdateDownload() else actions.startAppUpdateDownload()
-        },
-      )
-      Box(Modifier.fillMaxSize()) {
-        TabBody(
-          tab = tab,
-          uiStateFlow = uiStateFlow,
-          appsRoute = appsRoute,
-          onOpenAppsList = onOpenAppsList,
-          onOpenProgram = onOpenProgram,
-          onOpenProfile = onOpenProfile,
-          onOpenAnalysisTools = onOpenAnalysisTools,
-          onOpenOptionalTools = onOpenOptionalTools,
-          onOpenVpsServers = onOpenVpsServers,
-          onOpenVpsServer = onOpenVpsServer,
-          onOpenVpsTerminal = onOpenVpsTerminal,
-          onOpenVpsService = onOpenVpsService,
-          onOpenVpsProfile = onOpenVpsProfile,
-          onOpenConstructionStudio = onOpenConstructionStudio,
-          onOpenDpiDetector = onOpenDpiDetector,
-          onOpenNfqwsTester = onOpenNfqwsTester,
-          onOpenSubscriptions = onOpenSubscriptions,
-          actions = actions,
-          snackHost = snackHost,
-          tproxyEnabled = appUpdate.tproxyEnabled,
-          landscapeControl = true,
-          appsEntryFocusRequester = appsEntryFocusRequester,
-          appsNavFocusRequester = appsNavFocusRequester,
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        LandscapeContentHeader(
+          modifier = Modifier.weight(1f),
+          title = title,
+          canGoBack = canGoBack,
+          onBack = onBack,
+          onTitleClick = onTitleClick,
+          isHome = tab == Tab.HOME,
+        )
+        LandscapeQuickActions(
+          modifier = Modifier.padding(top = 10.dp, end = 10.dp),
+          programLogTarget = programLogTarget,
+          onOpenLogs = onOpenLogs,
+          onOpenBackup = onOpenBackup,
+          onOpenSettings = onOpenSettings,
+          onOpenRemoteSetup = onOpenRemoteSetup,
+          remoteTargetName = remoteTargetName,
+          remoteTargetAddress = remoteTargetAddress,
+          onRemoteDisconnect = onRemoteDisconnect,
+          chatPlugin = chatPlugin,
         )
       }
+      Column(Modifier.fillMaxWidth().weight(1f).padding(end = 104.dp)) {
+        AppUpdateBanner(
+          state = appUpdate,
+          onDismiss = actions::dismissAppUpdateBanner,
+          onUpdate = {
+            if (appUpdate.downloading) actions.cancelAppUpdateDownload() else actions.startAppUpdateDownload()
+          },
+        )
+        Box(Modifier.fillMaxSize()) {
+          TabBody(
+            tab = tab,
+            uiStateFlow = uiStateFlow,
+            appsRoute = appsRoute,
+            onOpenAppsList = onOpenAppsList,
+            onOpenProgram = onOpenProgram,
+            onOpenProfile = onOpenProfile,
+            onOpenAnalysisTools = onOpenAnalysisTools,
+            onOpenOptionalTools = onOpenOptionalTools,
+            onOpenVpsServers = onOpenVpsServers,
+            onOpenVpsServer = onOpenVpsServer,
+            onOpenVpsTerminal = onOpenVpsTerminal,
+            onOpenVpsService = onOpenVpsService,
+            onOpenVpsProfile = onOpenVpsProfile,
+            onOpenConstructionStudio = onOpenConstructionStudio,
+            onOpenDpiDetector = onOpenDpiDetector,
+            onOpenNfqwsTester = onOpenNfqwsTester,
+            onOpenSubscriptions = onOpenSubscriptions,
+            actions = actions,
+            snackHost = snackHost,
+            tproxyEnabled = appUpdate.tproxyEnabled,
+            landscapeControl = true,
+            appsEntryFocusRequester = appsEntryFocusRequester,
+            appsNavFocusRequester = appsNavFocusRequester,
+          )
+        }
+      }
     }
-
-    LandscapeQuickActions(
-      modifier = Modifier
-        .align(Alignment.TopEnd)
-        .padding(top = 10.dp, end = 10.dp),
-      programLogTarget = programLogTarget,
-      onOpenLogs = onOpenLogs,
-      onOpenBackup = onOpenBackup,
-      onOpenSettings = onOpenSettings,
-      onOpenRemoteSetup = onOpenRemoteSetup,
-      remoteTargetName = remoteTargetName,
-      remoteTargetAddress = remoteTargetAddress,
-      onRemoteDisconnect = onRemoteDisconnect,
-      chatPlugin = chatPlugin,
-    )
 
     LandscapeRightNav(
       modifier = Modifier
@@ -2018,6 +2018,7 @@ private fun LandscapeShellContent(
 
 @Composable
 private fun LandscapeContentHeader(
+  modifier: Modifier,
   title: String,
   canGoBack: Boolean,
   onBack: () -> Unit,
@@ -2025,8 +2026,7 @@ private fun LandscapeContentHeader(
   isHome: Boolean,
 ) {
   Row(
-    modifier = Modifier
-      .fillMaxWidth()
+    modifier = modifier
       .height(52.dp)
       .padding(start = 14.dp, end = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -2557,31 +2557,33 @@ private fun LandscapeQuickActions(
   onRemoteDisconnect: () -> Unit,
   chatPlugin: ChatPluginUi,
 ) {
+  val actionSize = ROOT_QUICK_ACTION_SIZE_DP.dp
   Surface(
-    modifier = modifier,
+    // Bound the optional remote line with room for per-item pixel rounding.
+    modifier = modifier.widthIn(max = (rootLandscapeQuickActionsWidth(chatPlugin.fallback, REMOTE_CONTROL_FEATURE_ENABLED) + 4).dp),
     shape = RoundedCornerShape(28.dp),
     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
     tonalElevation = 3.dp,
     shadowElevation = 8.dp,
   ) {
-    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+    Column(modifier = Modifier.padding(horizontal = ROOT_QUICK_ACTION_PADDING_DP.dp, vertical = 4.dp)) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(ROOT_QUICK_ACTION_SPACING_DP.dp),
       ) {
         if (REMOTE_CONTROL_FEATURE_ENABLED) {
-          IconButton(onClick = { onOpenRemoteSetup() }, modifier = Modifier.size(44.dp)) {
+          IconButton(onClick = { onOpenRemoteSetup() }, modifier = Modifier.size(actionSize)) {
             Icon(Icons.Filled.Sync, contentDescription = "Remote", modifier = Modifier.size(26.dp))
           }
         }
-        IconButton(onClick = { onOpenSettings() }, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = { onOpenSettings() }, modifier = Modifier.size(actionSize)) {
           Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.cd_settings), modifier = Modifier.size(26.dp))
         }
-        IconButton(onClick = { onOpenBackup() }, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = { onOpenBackup() }, modifier = Modifier.size(actionSize)) {
           Icon(Icons.Filled.CloudDownload, contentDescription = stringResource(R.string.cd_backup), modifier = Modifier.size(26.dp))
         }
-        ChatPluginTopAction(chatPlugin, size = 44)
-        IconButton(onClick = { onOpenLogs(programLogTarget) }, modifier = Modifier.size(44.dp)) {
+        ChatPluginTopAction(chatPlugin, size = ROOT_QUICK_ACTION_SIZE_DP)
+        IconButton(onClick = { onOpenLogs(programLogTarget) }, modifier = Modifier.size(actionSize)) {
           Icon(Icons.Filled.BugReport, contentDescription = stringResource(R.string.cd_logs), modifier = Modifier.size(26.dp))
         }
       }

@@ -291,19 +291,26 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     </div>
 
     <div class="card">
-      <h2>SOCKS backends</h2>
+      <h2>Proxy backends</h2>
       <div class="row" style="margin-bottom:10px;">
         <input class="input" id="be_host" placeholder="host / ip" style="flex:1;min-width:140px;">
         <input class="input" id="be_port" placeholder="port" type="number" style="width:110px;">
         <input class="input" id="be_user" placeholder="username (optional)" style="width:180px;">
         <input class="input" id="be_pass" placeholder="password (optional)" type="password" style="width:180px;">
+        <select class="input" id="be_protocol" style="width:120px;" title="Upstream protocol">
+          <option value="socks5">SOCKS5</option>
+          <option value="socks4">SOCKS4</option>
+          <option value="http">HTTP</option>
+          <option value="h2">HTTP/2</option>
+          <option value="h3">HTTP/3</option>
+        </select>
         <button class="btn secondary" id="btn_add_be">Add</button>
         <button class="btn danger" id="btn_rm_be">Remove</button>
         <div class="muted" id="be_total" style="margin-left:auto;"></div>
       </div>
       <div class="tablewrap">
       <table class="table wide">
-        <thead><tr><th>Backend</th><th>Status</th><th>SOCKS RTT</th><th>Internet RTT</th><th>RTT integrity</th><th>Internet TTL</th><th>Recent speed</th><th>Traffic</th></tr></thead>
+        <thead><tr><th>Backend</th><th>Protocol</th><th>Status</th><th>SOCKS RTT</th><th>Internet RTT</th><th>RTT integrity</th><th>Internet TTL</th><th>Recent speed</th><th>Traffic</th></tr></thead>
         <tbody id="backend_list"></tbody>
       </table>
       </div>
@@ -451,6 +458,11 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
   function setBackends(backends){
     const tbody = $('backend_list');
     tbody.innerHTML = '';
+    const protoSelect = $('be_protocol');
+    if(protoSelect && !protoSelect.dataset.touched && backends.length){
+      const value = String(backends[0].protocol || 'socks5');
+      if([...protoSelect.options].some(o => o.value === value)) protoSelect.value = value;
+    }
     let sum = 0;
     for(const b of backends){
       sum += Number(b.total_bytes||0);
@@ -472,7 +484,8 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
       if(b.speed_shift_target) st += ' <span class="tag ok">SHIFT</span>';
       const recent = (b.recent_bps==null) ? '' : fmtSpeed(Number(b.recent_bps||0));
       const trf = (b.total_bytes==null) ? '' : fmtBytes(b.total_bytes);
-      tr.innerHTML = `<td>${b.addr}</td><td>${st}</td><td>${socks}</td><td>${inet}</td><td>${rtti}</td><td>${ttl}</td><td>${recent}</td><td>${trf}</td>`;
+      const proto = String(b.protocol||'socks5');
+      tr.innerHTML = `<td>${b.addr}</td><td>${proto}</td><td>${st}</td><td>${socks}</td><td>${inet}</td><td>${rtti}</td><td>${ttl}</td><td>${recent}</td><td>${trf}</td>`;
       tbody.appendChild(tr);
     }
     const totalEl = $('be_total');
@@ -579,7 +592,7 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     const username = $('be_user').value.trim();
     const password = $('be_pass').value;
     if(!host || !port) return;
-    const body = {host, port};
+    const body = {host, port, protocol: $('be_protocol').value};
     if(username || password){
       body.username = username;
       body.password = password;
@@ -630,6 +643,8 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
   }
 
   $('btn_apply_dl').onclick = setDl;
+  const beProto = $('be_protocol');
+  if(beProto) beProto.onchange = () => { beProto.dataset.touched = '1'; };
   $('btn_add_be').onclick = addBackend;
   $('btn_rm_be').onclick = rmBackend;
   $('btn_refresh').onclick = fetchState;

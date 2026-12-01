@@ -1,5 +1,6 @@
 mod cli;
 mod coord;
+mod upstream;
 mod peer;
 mod socks5;
 mod transparent;
@@ -823,7 +824,9 @@ async fn proxy_tcp(
 
     // Proxy with simple throttling on downstream (upstream->client)
     let (mut cr, mut cw) = client.into_split();
-    let (mut ur, mut uw) = upstream.into_split();
+    // A tunneled HTTP/2 / HTTP/3 CONNECT stream is not a TcpStream and has no
+    // into_split(); tokio::io::split works for every UpstreamStream variant.
+    let (mut ur, mut uw) = tokio::io::split(upstream);
     let buf_sz = state.args.buffer_size as usize;
 
     // download limit is runtime-adjustable via web UI (0 = unlimited)
@@ -1275,14 +1278,27 @@ pub(crate) async fn write_socks5_inbound_bound_reply(
         .context("write SOCKS5 inbound reply")
 }
 
-async fn connect_direct(target: &stats::Target, timeout_s: u32) -> Result<tokio::net::TcpStream> {
+async fn connect_direct(target: &stats::Target, timeout_s: u32) -> Result<upstream::UpstreamStream> {
     let timeout = Duration::from_secs(timeout_s as u64);
     let addr = target.resolve_socket_addr().await?;
     let s = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
         .await
         .context("direct connect timeout")?
         .context("direct connect failed")?;
-    Ok(s)
+    Ok(upstream::UpstreamStream::Tcp(s))
+}
+
+/// Build the upstream protocol configuration for one backend dial. Missing
+/// fields resolve to SOCKS5, so an old invocation is indistinguishable from
+/// the legacy SOCKS5-only behavior.
+fn upstream_config(args: &Args, auth: Option<(String, String)>) -> Result<upstream::UpstreamConfig> {
+    let protocol = upstream::ProxyProtocol::parse(&args.proxy_protocol)?;
+    Ok(upstream::UpstreamConfig {
+        protocol,
+        username: auth.as_ref().map(|(u, _)| u.clone()),
+        password: auth.map(|(_, p)| p),
+        tls_server_name: args.proxy_tls_name.clone(),
+    })
 }
 
 async fn ensure_direct_path_ready(state: &AppState, wait: Duration) -> bool {
@@ -1416,7 +1432,7 @@ async fn connect_socks(
     _observed_domain: Option<&str>,
     state: AppState,
     cid: u64,
-) -> Result<(tokio::net::TcpStream, SocketAddr)> {
+) -> Result<(upstream::UpstreamStream, SocketAddr)> {
     let timeout = Duration::from_secs(state.args.connect_timeout as u64);
 
     let setup_now = state.conns.count_modes(&["pending", "wait_backend", "socks_connecting"]);
@@ -1462,12 +1478,27 @@ async fn connect_socks(
         state.conns.set_mode(cid, "socks_connecting");
         state.conns.set_backend(cid, Some(backend));
 
-        let wrapper = state.wrapped_socks_addr;
-        let wrapper_auth = state.args.wrapped_socks_auth();
-        let attempt = if let Some(wrapper) = wrapper {
-            socks5::connect_via_socks5_wrapped(wrapper, backend, taddr.clone(), wrapper_auth, auth, timeout).await
+        // A missing config resolves to SOCKS5 and takes the original code path.
+        let cfg = upstream_config(&state.args, auth.clone())?;
+        let attempt = if cfg.protocol == upstream::ProxyProtocol::Socks5 {
+            if let Some(wrapper) = state.wrapped_socks_addr {
+                socks5::connect_via_socks5_wrapped(wrapper, backend, taddr.clone(), state.args.wrapped_socks_auth(), auth, timeout)
+                    .await
+                    .map(upstream::UpstreamStream::Tcp)
+            } else {
+                socks5::connect_via_socks5(backend, taddr.clone(), auth, timeout)
+                    .await
+                    .map(upstream::UpstreamStream::Tcp)
+            }
         } else {
-            socks5::connect_via_socks5(backend, taddr.clone(), auth, timeout).await
+            upstream::connect_upstream(
+                backend,
+                taddr.clone(),
+                &cfg,
+                timeout,
+                crate::coord::DialPurpose::ForegroundTraffic,
+            )
+            .await
         };
         {
             let mut b = state.backends.lock();

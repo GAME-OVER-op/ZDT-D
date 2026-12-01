@@ -28,6 +28,9 @@ struct BackendReq {
     username: Option<String>,
     #[serde(default)]
     password: Option<String>,
+    /// Legacy requests omit this and get SOCKS5.
+    #[serde(default)]
+    protocol: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -226,6 +229,20 @@ fn set_download_limit(state: &AppState, req: &DownloadLimitReq) -> f64 {
 }
 
 async fn backend_add_impl(state: &AppState, req: &BackendReq) -> Response {
+    let requested = req.protocol.as_deref().unwrap_or("socks5");
+    let configured = match crate::upstream::ProxyProtocol::parse(&state.args.proxy_protocol) {
+        Ok(protocol) => protocol.as_str(),
+        Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e.to_string()})),
+    };
+    let requested = match crate::upstream::ProxyProtocol::parse(requested) {
+        Ok(protocol) => protocol.as_str(),
+        Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e.to_string()})),
+    };
+    if requested != configured {
+        return json_response(StatusCode::BAD_REQUEST, serde_json::json!({
+            "error": format!("runtime backend protocol {} does not match configured {}", requested, configured)
+        }));
+    }
     let auth = match normalize_backend_auth(req) {
         Ok(v) => v,
         Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e})),
@@ -240,7 +257,7 @@ async fn backend_add_impl(state: &AppState, req: &BackendReq) -> Response {
             if b.snapshot().iter().any(|s| s.addr == sa.to_string()) {
                 return json_response(StatusCode::OK, serde_json::json!({"result":"ok","note":"already exists"}));
             }
-            b.add(sa, auth);
+            b.add(sa, auth, configured);
             json_response(StatusCode::OK, serde_json::json!({"result":"ok"}))
         }
         Err(e) => json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e})),
@@ -485,6 +502,7 @@ fn state_fingerprint(st: &ApiState) -> u64 {
 
     for b in &st.backends {
         b.addr.hash(&mut hasher);
+        b.protocol.hash(&mut hasher);
         (b.state as u8).hash(&mut hasher);
         b.healthy.hash(&mut hasher);
         b.last_error.hash(&mut hasher);
@@ -709,7 +727,11 @@ fn build_state(state: &AppState) -> ApiState {
             let domain = c.domain.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "Domain not resolved".to_string());
             let dst_ip = c.dst_ip.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "—".to_string());
 
-            let mode = if c.backend.is_some() { "socks5" } else { "transparent" };
+            let mode = if c.backend.is_some() {
+                state.args.proxy_protocol.as_str()
+            } else {
+                "transparent"
+            };
 
             let server = c.backend
                 .as_ref()

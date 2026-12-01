@@ -158,6 +158,24 @@ Both target options must be used together. Supplying only one is an error.
 - `--external-port <PORT>` — optional external listener on `0.0.0.0:<PORT>`.
   `0` disables it. Default: `0`.
 
+### Upstream protocols
+
+`t2s` can forward TCP through SOCKS5 (default), SOCKS4/4a, HTTP/1.1 CONNECT,
+HTTP/2 CONNECT and HTTP/3 CONNECT upstreams. Select the protocol with
+`--proxy-protocol socks5|socks4|http|h2|h3` and, for TLS-based HTTP/2 or
+`--proxy-tls-name`. Existing invocations that omit these flags keep the exact
+SOCKS5 behavior, including wrapped SOCKS5 and UDP ASSOCIATE.
+
+Credentials are shared: `--socks-user`/`--socks-pass` become RFC1929 credentials
+for SOCKS5, a SOCKS4 user ID, or HTTP `Proxy-Authorization` Basic credentials.
+Set `--socks-user`/`--socks-pass` together. `socks4a` uses the domain form of
+SOCKS4 and cannot carry IPv6 targets. `h2` uses cleartext h2c unless
+`--proxy-tls-name` is set; `h3` always uses QUIC/TLS. Wrapped SOCKS5 is only
+supported for SOCKS5 upstreams.
+
+CONNECT-style protocols carry TCP streams only. UDP ASSOCIATE is a SOCKS5
+feature and is not advertised for SOCKS4, HTTP, HTTP/2 or HTTP/3 backends.
+
 ### SOCKS5 upstreams
 
 - `--socks-host <HOST[,HOST...]>` — comma-separated SOCKS5 host list. Required

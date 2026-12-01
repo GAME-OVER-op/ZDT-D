@@ -79,6 +79,12 @@ and upload callbacks check worker-thread reads, the binary size boundary,
 error and retry, and temporary file ownership before and during a cancelled
 upload. This does not launch Android's picker or contact the daemon.
 
+For external text encodings, compile `external-text/ExternalTextImportTest.kt`
+with `io/ExternalTextImport.kt` and the SDK's `android.jar` on the compiler
+classpath. Run `com.android.zdtd.service.io.ExternalTextImportTestKt`. The test
+uses only the JVM decoder, checking BOM-less UTF-16 in both byte orders,
+explicit BOMs, CP1251, line endings, and rejected NUL/control characters.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

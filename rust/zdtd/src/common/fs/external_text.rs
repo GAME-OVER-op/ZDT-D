@@ -41,12 +41,18 @@ pub fn decode_external_text(data: &[u8]) -> Result<String> {
         decode_utf16(&data[2..], Utf16Endian::Little)?
     } else if data.starts_with(&[0xFE, 0xFF]) {
         decode_utf16(&data[2..], Utf16Endian::Big)?
-    } else if let Ok(s) = std::str::from_utf8(data) {
-        s.to_string()
-    } else if let Some(endian) = detect_utf16_without_bom(data) {
-        decode_utf16(data, endian)?
     } else {
-        decode_windows_1251(data)?
+        // ASCII-heavy UTF-16 can also be valid UTF-8 containing NULs.
+        let utf8 = std::str::from_utf8(data).ok();
+        if let Some(s) = utf8.filter(|s| !s.as_bytes().contains(&0)) {
+            s.to_string()
+        } else if let Some(endian) = detect_utf16_without_bom(data) {
+            decode_utf16(data, endian)?
+        } else if let Some(s) = utf8 {
+            s.to_string()
+        } else {
+            decode_windows_1251(data)?
+        }
     };
 
     normalize_text(&decoded)
@@ -142,6 +148,42 @@ mod tests {
             bytes.extend_from_slice(&u.to_le_bytes());
         }
         assert_eq!(decode_external_text(&bytes).unwrap(), "remote example.com 443\n");
+    }
+
+    #[test]
+    fn detects_bomless_ascii_utf16_in_both_byte_orders() {
+        let text = "mode = client\r\n# local config\rend\n";
+        for big_endian in [false, true] {
+            let mut bytes = Vec::new();
+            for unit in text.encode_utf16() {
+                let pair = if big_endian {
+                    unit.to_be_bytes()
+                } else {
+                    unit.to_le_bytes()
+                };
+                bytes.extend_from_slice(&pair);
+            }
+            assert!(
+                std::str::from_utf8(&bytes).is_ok(),
+                "fixture must also be valid UTF-8 with NULs"
+            );
+            assert_eq!(
+                decode_external_text(&bytes).unwrap(),
+                "mode = client\n# local config\nend\n"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_utf8_and_rejects_nuls_without_the_utf16_signal() {
+        assert_eq!(
+            decode_external_text("# Тест\r\nmode\r".as_bytes()).unwrap(),
+            "# Тест\nmode\n"
+        );
+        assert!(decode_external_text(b"mode=client\0end\n").is_err());
+        // An explicit UTF-8 BOM is authoritative, even when the rest resembles UTF-16.
+        assert!(decode_external_text(b"\xEF\xBB\xBFm\0o\0d\0e\0").is_err());
+        assert!(decode_external_text(b"\x01\0o\0d\0e\0").is_err());
     }
 
     #[test]

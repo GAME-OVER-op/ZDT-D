@@ -56,8 +56,11 @@ object ExternalTextImport {
       bytes.startsWith(0xFF, 0xFE) -> decodeStrict(bytes, 2, Charsets.UTF_16LE)
       bytes.startsWith(0xFE, 0xFF) -> decodeStrict(bytes, 2, Charsets.UTF_16BE)
       else -> {
-        decodeStrictOrNull(bytes, 0, Charsets.UTF_8)
+        // ASCII-heavy UTF-16 can also be valid UTF-8 containing NULs.
+        val utf8 = decodeStrictOrNull(bytes, 0, Charsets.UTF_8)
+        utf8?.takeUnless { '\u0000' in it }
           ?: detectUtf16WithoutBom(bytes)?.let { decodeStrict(bytes, 0, it) }
+          ?: utf8
           ?: decodeStrict(bytes, 0, Charset.forName("windows-1251"))
       }
     }

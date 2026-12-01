@@ -9,6 +9,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.BatteryManager
+import android.provider.OpenableColumns
 import android.util.Base64
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -30,6 +31,9 @@ import com.android.zdtd.service.components.RootBinaryComponentCatalog
 import com.android.zdtd.service.components.RootBinaryComponentRepository
 import com.android.zdtd.service.components.RootBinaryComponentStage
 import com.android.zdtd.service.components.RootBinaryComponentState
+import com.android.zdtd.service.io.ExternalTextImport
+import com.android.zdtd.service.io.StrategicUploadResult
+import com.android.zdtd.service.io.uploadPickedStrategicFile
 import com.android.zdtd.service.remote.RemoteControlCenter
 import com.android.zdtd.service.remote.RemoteRootClient
 import com.android.zdtd.service.singboxlx.SingBoxLxComponentError
@@ -8329,6 +8333,31 @@ override fun uploadStrategicFile(dir: String, filename: String, bytes: ByteArray
     val ok = runCatching { api.uploadMultipart("/api/strategic/$dir/upload", filename, bytes) }.getOrDefault(false)
     withContext(Dispatchers.Main.immediate) { onDone(ok) }
   }
+}
+
+override suspend fun uploadPickedStrategicFile(dir: String, uri: Uri, textLimitBytes: Int?): StrategicUploadResult {
+  val path = "/api/strategic/$dir/upload"
+  val resolver = ctx.contentResolver
+  return uploadPickedStrategicFile(
+    cacheDir = { ctx.cacheDir },
+    readName = {
+      resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
+      }
+    },
+    readText = textLimitBytes?.let { limit ->
+      {
+        ExternalTextImport.readText(ctx, uri, maxBytes = limit).getOrElse { failure ->
+          if (failure is CancellationException) throw failure
+          null
+        }
+      }
+    },
+    openBinary = { resolver.openInputStream(uri) },
+    uploadText = { name, bytes -> api.uploadMultipart(path, name, bytes) },
+    uploadBinary = { name, file -> api.uploadMultipart(path, name, file) },
+  )
 }
 
 override fun listStrategicVariants(programId: String, onDone: (List<ApiModels.StrategyVariant>?) -> Unit) {

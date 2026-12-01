@@ -1,9 +1,5 @@
 package com.android.zdtd.service.ui
 
-import android.content.Context
-import android.database.Cursor
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -23,10 +19,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
-import com.android.zdtd.service.io.ExternalTextImport
 import com.android.zdtd.service.R
 import com.android.zdtd.service.ZdtdActions
+import com.android.zdtd.service.io.StrategicUploadResult
 import kotlinx.coroutines.launch
 
 @Composable
@@ -87,11 +82,7 @@ private fun StrategicTextDirSection(
   allowUpload: Boolean,
 ) {
   val scope = rememberCoroutineScope()
-  val ctx = LocalContext.current
   // Snackbar messages must be resolved in a composable context.
-  val msgCantReadFile = stringResource(R.string.common_cant_read_file)
-  val msgUploaded = stringResource(R.string.common_uploaded)
-  val msgUploadFailed = stringResource(R.string.common_upload_failed)
   val msgCreated = stringResource(R.string.common_created)
   val msgCreateFailed = stringResource(R.string.common_create_failed)
   val msgCantLoadFile = stringResource(R.string.common_cant_load_file)
@@ -136,23 +127,7 @@ private fun StrategicTextDirSection(
 
   LaunchedEffect(dir) { refresh() }
 
-  val uploadLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.OpenDocument(),
-    onResult = { uri ->
-      if (uri == null) return@rememberLauncherForActivityResult
-      val name = uriDisplayName(ctx, uri) ?: "file.txt"
-      val text = ExternalTextImport.readText(ctx, uri, maxBytes = limitBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()).getOrNull()
-      if (text == null) {
-        showSnack(msgCantReadFile)
-        return@rememberLauncherForActivityResult
-      }
-      val bytes = text.toByteArray(Charsets.UTF_8)
-      actions.uploadStrategicFile(dir, name, bytes) { ok ->
-        showSnack(if (ok) msgUploaded else msgUploadFailed)
-        if (ok) refresh()
-      }
-    }
-  )
+  val upload = rememberStrategicUpload(dir, actions, snackHost, limitBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), ::refresh)
 
   if (showCreate) {
     CreateFileDialog(
@@ -180,7 +155,7 @@ private fun StrategicTextDirSection(
           ) {
             IconButton(onClick = { refresh() }) { Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.common_refresh_cd)) }
             if (allowUpload) {
-              IconButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }) {
+              IconButton(onClick = upload.launch, enabled = !upload.inProgress) {
                 Icon(Icons.Default.CloudUpload, contentDescription = stringResource(R.string.common_upload_cd))
               }
             }
@@ -195,7 +170,7 @@ private fun StrategicTextDirSection(
           Spacer(Modifier.weight(1f))
           IconButton(onClick = { refresh() }) { Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.common_refresh_cd)) }
           if (allowUpload) {
-            IconButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }) {
+              IconButton(onClick = upload.launch, enabled = !upload.inProgress) {
               Icon(Icons.Default.CloudUpload, contentDescription = stringResource(R.string.common_upload_cd))
             }
           }
@@ -205,11 +180,12 @@ private fun StrategicTextDirSection(
         }
       }
 
-      if (listLoading) {
+      if (listLoading || upload.inProgress) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
-      } else if (files.isEmpty()) {
+      }
+      if (!listLoading && files.isEmpty()) {
         Text(stringResource(R.string.common_no_files), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
-      } else {
+      } else if (!listLoading) {
         files.forEach { f ->
           Column {
             Row(
@@ -391,17 +367,8 @@ private fun StrategicBinDirSection(
   snackHost: SnackbarHostState,
 ) {
   val scope = rememberCoroutineScope()
-  val ctx = LocalContext.current
-  val msgCantReadFile = stringResource(R.string.common_cant_read_file)
-  val msgUploaded = stringResource(R.string.common_uploaded)
-  val msgUploadFailed = stringResource(R.string.common_upload_failed)
-  val msgCreated = stringResource(R.string.common_created)
-  val msgCreateFailed = stringResource(R.string.common_create_failed)
-  val msgCantLoadFile = stringResource(R.string.common_cant_load_file)
   val msgDeleted = stringResource(R.string.common_deleted)
   val msgDeleteFailed = stringResource(R.string.common_delete_failed)
-  val msgSaved = stringResource(R.string.common_saved)
-  val msgSaveFailed = stringResource(R.string.editor_save_failed)
   val compactWidth = rememberIsCompactWidth()
 
   var files by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -421,22 +388,7 @@ private fun StrategicBinDirSection(
 
   LaunchedEffect(dir) { refresh() }
 
-  val uploadLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.OpenDocument(),
-    onResult = { uri ->
-      if (uri == null) return@rememberLauncherForActivityResult
-      val name = uriDisplayName(ctx, uri) ?: "file.bin"
-      val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-      if (bytes == null) {
-        showSnack(msgCantReadFile)
-        return@rememberLauncherForActivityResult
-      }
-      actions.uploadStrategicFile(dir, name, bytes) { ok ->
-        showSnack(if (ok) msgUploaded else msgUploadFailed)
-        if (ok) refresh()
-      }
-    }
-  )
+  val upload = rememberStrategicUpload(dir, actions, snackHost, textLimitBytes = null, onUploaded = ::refresh)
 
   Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.70f))) {
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -449,7 +401,7 @@ private fun StrategicBinDirSection(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             IconButton(onClick = { refresh() }) { Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.common_refresh_cd)) }
-            IconButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }) { Icon(Icons.Default.CloudUpload, contentDescription = stringResource(R.string.common_upload_cd)) }
+            IconButton(onClick = upload.launch, enabled = !upload.inProgress) { Icon(Icons.Default.CloudUpload, contentDescription = stringResource(R.string.common_upload_cd)) }
           }
         }
       } else {
@@ -457,15 +409,16 @@ private fun StrategicBinDirSection(
           Text(title, style = MaterialTheme.typography.titleMedium)
           Spacer(Modifier.weight(1f))
           IconButton(onClick = { refresh() }) { Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.common_refresh_cd)) }
-          IconButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }) { Icon(Icons.Default.CloudUpload, contentDescription = stringResource(R.string.common_upload_cd)) }
+          IconButton(onClick = upload.launch, enabled = !upload.inProgress) { Icon(Icons.Default.CloudUpload, contentDescription = stringResource(R.string.common_upload_cd)) }
         }
       }
 
-      if (listLoading) {
+      if (listLoading || upload.inProgress) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
-      } else if (files.isEmpty()) {
+      }
+      if (!listLoading && files.isEmpty()) {
         Text(stringResource(R.string.common_no_files), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
-      } else {
+      } else if (!listLoading) {
         files.forEach { f ->
           Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -523,17 +476,37 @@ private fun CreateFileDialog(
   )
 }
 
-private fun uriDisplayName(context: Context, uri: Uri): String? {
-  var cursor: Cursor? = null
-  return try {
-    cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-    if (cursor != null && cursor.moveToFirst()) {
-      val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-      if (idx >= 0) cursor.getString(idx) else null
-    } else null
-  } catch (_: Throwable) {
-    null
-  } finally {
-    cursor?.close()
+private data class StrategicUploadPicker(val launch: () -> Unit, val inProgress: Boolean)
+
+@Composable
+private fun rememberStrategicUpload(
+  dir: String,
+  actions: ZdtdActions,
+  snackHost: SnackbarHostState,
+  textLimitBytes: Int?,
+  onUploaded: () -> Unit,
+): StrategicUploadPicker {
+  val scope = rememberCoroutineScope()
+  val cantRead = stringResource(R.string.common_cant_read_file)
+  val uploaded = stringResource(R.string.common_uploaded)
+  val failed = stringResource(R.string.common_upload_failed)
+  var inProgress by remember(dir) { mutableStateOf(false) }
+  val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri == null || inProgress) return@rememberLauncherForActivityResult
+    inProgress = true
+    scope.launch {
+      val result = try {
+        actions.uploadPickedStrategicFile(dir, uri, textLimitBytes)
+      } finally {
+        inProgress = false
+      }
+      if (result == StrategicUploadResult.UPLOADED) onUploaded()
+      snackHost.showSnackbar(when (result) {
+        StrategicUploadResult.UPLOADED -> uploaded
+        StrategicUploadResult.CANT_READ -> cantRead
+        StrategicUploadResult.FAILED -> failed
+      })
+    }
   }
+  return StrategicUploadPicker(launch = { if (!inProgress) launcher.launch(arrayOf("*/*")) }, inProgress = inProgress)
 }

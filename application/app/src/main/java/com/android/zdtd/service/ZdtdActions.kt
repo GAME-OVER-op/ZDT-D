@@ -2,6 +2,7 @@ package com.android.zdtd.service
 
 import com.android.zdtd.service.api.ApiModels
 import com.android.zdtd.service.components.ToolReleaseUi
+import com.android.zdtd.service.io.StrategicUploadResult
 import org.json.JSONObject
 
 /**
@@ -301,6 +302,9 @@ interface ZdtdActions {
 
   /** Upload file into strategic/<dir> via multipart. dir: list | bin | lua */
   fun uploadStrategicFile(dir: String, filename: String, bytes: ByteArray, onDone: (Boolean) -> Unit)
+
+  /** Read a picked document on IO and upload it. A null text limit selects the binary path. */
+  suspend fun uploadPickedStrategicFile(dir: String, uri: android.net.Uri, textLimitBytes: Int?): StrategicUploadResult
 
   // ----- Strategic variants (prebuilt strategies -> apply to profile config) -----
   /** List prebuilt strategy variants for a program: nfqws|nfqws2|dpitunnel|byedpi */

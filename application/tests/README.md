@@ -71,6 +71,14 @@ For local list import, compile
 copying and cancellation on a worker thread, publication only after the copy
 closes, the 1 MiB limit, and preservation of the previous list after rejection.
 
+For the strategic document picker, compile
+`strategic-upload/StrategicFileUploadTest.kt` with `io/StrategicFileUpload.kt`
+from the app sources and `kotlinx-coroutines-core-jvm`. Run
+`com.android.zdtd.service.io.StrategicFileUploadTestKt`. Fake document streams
+and upload callbacks check worker-thread reads, the binary size boundary,
+error and retry, and temporary file ownership before and during a cancelled
+upload. This does not launch Android's picker or contact the daemon.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

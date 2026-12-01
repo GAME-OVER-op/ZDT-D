@@ -1772,6 +1772,7 @@ private fun StudioAppsBottomSheet(
   var pickerTarget by remember(group.key) { mutableStateOf<ApiModels.AppAssignmentEntry?>(null) }
   var showSinglePicker by remember(group.key) { mutableStateOf(false) }
   var saving by remember { mutableStateOf(false) }
+  var saveFailed by remember(group.key) { mutableStateOf(false) }
   var selectedPackages by remember(group.key) { mutableStateOf(groupPackages(group)) }
   val compact = rememberIsCompactWidth() || rememberIsShortHeight()
 
@@ -1811,10 +1812,11 @@ private fun StudioAppsBottomSheet(
         pickerTarget = null
         showSinglePicker = false
         saving = true
-        selectedPackages = mergeSelectedPackagesAfterSave(editableEntries, targetPath, newSel).ifEmpty { newSel }
+        saveFailed = false
         val payload = if (newSel.isEmpty()) "" else newSel.sorted().joinToString("\n", postfix = "\n")
         val done: (Boolean) -> Unit = { ok ->
           saving = false
+          saveFailed = !ok
           if (ok) {
             selectedPackages = mergeSelectedPackagesAfterSave(editableEntries, targetPath, newSel).ifEmpty { newSel }
             onSaved()
@@ -1855,6 +1857,9 @@ private fun StudioAppsBottomSheet(
               saving = saving,
               onClick = { showSinglePicker = true },
             )
+          }
+          if (saveFailed) {
+            Text(stringResource(R.string.app_picker_save_failed), color = MaterialTheme.colorScheme.error)
           }
           if (editableEntries.size > 1) {
             Text(
@@ -1955,6 +1960,7 @@ private fun VpnAppsBottomSheet(
   val iconCache = remember { mutableMapOf<String, ImageBitmap?>() }
   var showPicker by remember { mutableStateOf(false) }
   var saving by remember { mutableStateOf(false) }
+  var saveFailed by remember(vpn.ownerProgram, vpn.profile, vpn.tun) { mutableStateOf(false) }
   var selectedPackages by remember(vpn.ownerProgram, vpn.profile, vpn.tun) { mutableStateOf(vpnPackages(vpn)) }
   val compact = rememberIsCompactWidth() || rememberIsShortHeight()
   val editablePath = remember(vpn.ownerProgram, vpn.profile) { deriveEditableVpnAppPath(vpn) }
@@ -1972,10 +1978,11 @@ private fun VpnAppsBottomSheet(
       onSave = { newSel, removalsByPath ->
         showPicker = false
         saving = true
-        selectedPackages = newSel
+        saveFailed = false
         val payload = if (newSel.isEmpty()) "" else newSel.sorted().joinToString("\n", postfix = "\n")
         val done: (Boolean) -> Unit = { ok ->
           saving = false
+          saveFailed = !ok
           if (ok) {
             selectedPackages = newSel
             onSaved()
@@ -2019,6 +2026,9 @@ private fun VpnAppsBottomSheet(
               saving = saving,
               onClick = { showPicker = true },
             )
+          }
+          if (saveFailed) {
+            Text(stringResource(R.string.app_picker_save_failed), color = MaterialTheme.colorScheme.error)
           }
           if (!canEdit) {
             Text(

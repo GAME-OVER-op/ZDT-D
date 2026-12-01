@@ -1,6 +1,7 @@
 package com.android.zdtd.service.api
 
 import com.android.zdtd.service.RootConfigManager
+import com.android.zdtd.service.io.moveAppListAssignments
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -173,6 +174,28 @@ class ApiClient(
     val body = JSONObject().put("content", content)
     return requestOk("PUT", path, body)
   }
+
+  // Pin the connection for the whole move, including readback and restoration.
+  internal fun saveAppListWithRemovals(
+    targetPath: String,
+    targetContent: String,
+    removalsByPath: Map<String, Set<String>>,
+    baseUrl: String,
+    token: String,
+    log: (String, String) -> Unit,
+  ): Boolean = moveAppListAssignments(
+    targetPath,
+    targetContent,
+    removalsByPath,
+    readSnapshot = { path ->
+      val response = requestJson("GET", path, null, baseUrl, token)
+      if (response?.opt("ok") == true) response.opt("content") as? String else null
+    },
+    writeSnapshot = { path, text ->
+      requestJson("PUT", path, JSONObject().put("content", text), baseUrl, token)?.opt("ok") == true
+    },
+    log = log,
+  )
 
   fun getDaemonSettings(): ApiModels.DaemonSettings {
     val obj = requestJson("GET", "/api/setting", null)
@@ -592,12 +615,18 @@ private fun isOkJsonOrSuccess(text: String): Boolean {
     return jsonBool(obj, "ok", true)
   }
 
-  private fun requestJson(method: String, path: String, body: JSONObject?): JSONObject? {
+  private fun requestJson(
+    method: String,
+    path: String,
+    body: JSONObject?,
+    requestedBaseUrl: String = baseUrlProvider(),
+    token: String? = null,
+  ): JSONObject? {
     // 1) Try normal HTTP.
-    val baseUrl = baseUrlProvider().trimEnd('/').ifEmpty { "h" + "ttp://127.0.0.1:1006" }
+    val baseUrl = requestedBaseUrl.trimEnd('/').ifEmpty { "h" + "ttp://127.0.0.1:1006" }
     try {
       val url = baseUrl + path
-      val req = buildRequest(method, url, body)
+      val req = buildRequest(method, url, body, (token ?: tokenProvider()).trim())
       http.newCall(req).execute().use { resp ->
         val text = resp.body?.string().orEmpty()
         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${text.take(120)}")
@@ -639,8 +668,7 @@ private fun isOkJsonOrSuccess(text: String): Boolean {
     }
   }
 
-  private fun buildRequest(method: String, url: String, body: JSONObject?): Request {
-    val token = tokenProvider().trim()
+  private fun buildRequest(method: String, url: String, body: JSONObject?, token: String): Request {
     val b = Request.Builder().url(url)
     if (token.isNotEmpty()) {
       b.header("Authorization", "Bearer $token")

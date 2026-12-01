@@ -122,12 +122,14 @@ fun AppListPickerCard(
   val scope = rememberCoroutineScope()
 
   fun saveSelection(newSel: Set<String>, removalsByPath: Map<String, Set<String>> = emptyMap()) {
-    selected = newSel
     val payload = if (newSel.isEmpty()) "" else newSel.sorted().joinToString("\n", postfix = "\n")
     saving = true
     val done: (Boolean) -> Unit = { ok ->
       saving = false
-      if (ok) onSavedSelection?.invoke(newSel)
+      if (ok) {
+        selected = newSel
+        onSavedSelection?.invoke(newSel)
+      }
       scope.launch {
         if (!ok || !isRuntimeApplyAppListPath(path)) {
           snackHost.showSnackbar(if (ok) msgSaved else (saveFailedMessage ?: msgSaveFailed))

@@ -103,6 +103,12 @@ report success, existing backups are left intact, and a successful import
 publishes exactly the staged payload and cleans up. It does not run archive
 validation, restoration, or Android's storage layer.
 
+Compile `app-list-move/AppListMoveTest.kt` with `io/AppListMove.kt` and run
+`com.android.zdtd.service.io.AppListMoveTestKt`. An in-memory API checks failed
+source reads, partial writes and retry, missing acknowledgements, and guarded
+restoration without overwriting unrelated edits or restoring packages already
+in the target. It does not exercise the daemon or Android's app picker.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

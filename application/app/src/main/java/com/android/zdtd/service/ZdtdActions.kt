@@ -252,6 +252,7 @@ interface ZdtdActions {
   /**
    * Save an app list after removing selected packages from inactive conflicting app lists.
    * removalsByPath maps source app-list API paths to packages that must be removed there.
+   * A false result means the move was not confirmed; separate daemon writes are not atomic.
    */
   fun saveAppListResolvingConflicts(
     targetPath: String,

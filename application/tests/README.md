@@ -85,6 +85,15 @@ classpath. Run `com.android.zdtd.service.io.ExternalTextImportTestKt`. The test
 uses only the JVM decoder, checking BOM-less UTF-16 in both byte orders,
 explicit BOMs, CP1251, line endings, and rejected NUL/control characters.
 
+For the OpenVPN and AmneziaWG config editor, compile
+`vpn-config/VpnConfigWritesTest.kt` with `ui/VpnConfigWrites.kt` and matching
+coroutines core/test JARs. Run `com.android.zdtd.service.ui.VpnConfigWritesTestKt`.
+This exercises rejection, cancellation, delayed acknowledgements, write order,
+and undo without a device or a daemon. Compile `vpn-config/VpnConfigDocumentTest.kt`
+with `io/VpnConfigDocument.kt`, `io/ExternalTextImport.kt`, coroutines core, and
+the SDK's `android.jar`. Run `com.android.zdtd.service.io.VpnConfigDocumentTestKt`
+to check staging/transport on IO and temporary file cleanup on rejection or cancellation.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

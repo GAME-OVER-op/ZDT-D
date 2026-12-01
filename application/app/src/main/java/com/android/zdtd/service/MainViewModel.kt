@@ -33,7 +33,9 @@ import com.android.zdtd.service.components.RootBinaryComponentStage
 import com.android.zdtd.service.components.RootBinaryComponentState
 import com.android.zdtd.service.io.ExternalTextImport
 import com.android.zdtd.service.io.StrategicUploadResult
+import com.android.zdtd.service.io.VpnConfigFile
 import com.android.zdtd.service.io.uploadPickedStrategicFile
+import com.android.zdtd.service.io.uploadVpnConfigDocument
 import com.android.zdtd.service.remote.RemoteControlCenter
 import com.android.zdtd.service.remote.RemoteRootClient
 import com.android.zdtd.service.singboxlx.SingBoxLxComponentError
@@ -7782,26 +7784,39 @@ private fun shQuote(s: String): String {
 
   override fun uploadOpenVpnConfig(profile: String, filename: String, file: File, onDone: (Boolean) -> Unit) {
     launchIO {
-      val safeProfile = profile.trim()
-      val ok = runCatching {
-        api.uploadOpenVpnConfig(safeProfile, filename, file)
-      }.getOrDefault(false)
-      if (ok) log("OK", "openvpn/$safeProfile/client.ovpn uploaded (apply after stop/start)")
-      else log("ERR", "openvpn/$safeProfile/client.ovpn upload failed")
+      val ok = sendVpnConfig(profile, VpnConfigFile.OPENVPN, filename, file)
       withContext(Dispatchers.Main.immediate) { onDone(ok) }
     }
   }
 
   override fun uploadAmneziaWgConfig(profile: String, filename: String, file: File, onDone: (Boolean) -> Unit) {
     launchIO {
-      val safeProfile = profile.trim()
-      val ok = runCatching {
-        api.uploadAmneziaWgConfig(safeProfile, filename, file)
-      }.getOrDefault(false)
-      if (ok) log("OK", "amneziawg/$safeProfile/client.conf uploaded (apply after stop/start)")
-      else log("ERR", "amneziawg/$safeProfile/client.conf upload failed")
+      val ok = sendVpnConfig(profile, VpnConfigFile.AMNEZIAWG, filename, file)
       withContext(Dispatchers.Main.immediate) { onDone(ok) }
     }
+  }
+
+  override suspend fun uploadVpnConfigText(profile: String, fileType: VpnConfigFile, text: String): Boolean =
+    uploadVpnConfigDocument(
+      text,
+      stage = { normalized ->
+        val suffix = ".${fileType.fileName.substringAfterLast('.')}"
+        ExternalTextImport.writeUtf8Temp(ctx, "vpn_config_", suffix, normalized).getOrThrow()
+      },
+      send = { file -> sendVpnConfig(profile, fileType, fileType.fileName, file) },
+    )
+
+  private fun sendVpnConfig(profile: String, fileType: VpnConfigFile, filename: String, file: File): Boolean {
+    val safeProfile = profile.trim()
+    val ok = runCatching {
+      when (fileType) {
+        VpnConfigFile.OPENVPN -> api.uploadOpenVpnConfig(safeProfile, filename, file)
+        VpnConfigFile.AMNEZIAWG -> api.uploadAmneziaWgConfig(safeProfile, filename, file)
+      }
+    }.getOrDefault(false)
+    val target = "${fileType.name.lowercase(Locale.ROOT)}/$safeProfile/${fileType.fileName}"
+    if (ok) log("OK", "$target uploaded (apply after stop/start)") else log("ERR", "$target upload failed")
+    return ok
   }
 
   override fun loadText(path: String, onDone: (String?) -> Unit) {

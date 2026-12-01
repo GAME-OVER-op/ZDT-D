@@ -3,6 +3,7 @@ package com.android.zdtd.service
 import com.android.zdtd.service.api.ApiModels
 import com.android.zdtd.service.components.ToolReleaseUi
 import com.android.zdtd.service.io.StrategicUploadResult
+import com.android.zdtd.service.io.VpnConfigFile
 import org.json.JSONObject
 
 /**
@@ -241,6 +242,9 @@ interface ZdtdActions {
 
   /** Upload client.conf into an AmneziaWG profile. */
   fun uploadAmneziaWgConfig(profile: String, filename: String, file: java.io.File, onDone: (Boolean) -> Unit = {})
+
+  /** Stage and upload selected config text on IO, retaining the file until the transport finishes. */
+  suspend fun uploadVpnConfigText(profile: String, fileType: VpnConfigFile, text: String): Boolean
 
   fun loadText(path: String, onDone: (String?) -> Unit)
   fun saveText(path: String, content: String, onDone: (Boolean) -> Unit)

@@ -25,6 +25,8 @@ pub struct T2sSpawnConfig<'a> {
     pub priority_speed_aware: bool,
     pub socks_user: Option<&'a str>,
     pub socks_pass: Option<&'a str>,
+    pub proxy_protocol: &'a str,
+    pub proxy_tls_name: &'a str,
     pub wrapped_socks_host: Option<&'a str>,
     pub wrapped_socks_port: Option<u16>,
     pub wrapped_socks_user: Option<&'a str>,
@@ -49,6 +51,8 @@ impl<'a> Default for T2sSpawnConfig<'a> {
             priority_speed_aware: false,
             socks_user: None,
             socks_pass: None,
+            proxy_protocol: "socks5",
+            proxy_tls_name: "",
             wrapped_socks_host: None,
             wrapped_socks_port: None,
             wrapped_socks_user: None,
@@ -92,6 +96,15 @@ pub fn spawn_t2s_proxy(cfg: T2sSpawnConfig<'_>) -> Result<()> {
 
     if let Some(web_port) = cfg.web_port {
         cmd.arg("--web-port").arg(web_port.to_string());
+    }
+
+    let proxy_protocol = cfg.proxy_protocol.trim();
+    if !proxy_protocol.is_empty() {
+        cmd.arg("--proxy-protocol").arg(proxy_protocol);
+    }
+    let proxy_tls_name = cfg.proxy_tls_name.trim();
+    if !proxy_tls_name.is_empty() {
+        cmd.arg("--proxy-tls-name").arg(proxy_tls_name);
     }
 
     cmd.arg("--program")

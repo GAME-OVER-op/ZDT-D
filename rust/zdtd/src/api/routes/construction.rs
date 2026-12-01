@@ -252,6 +252,18 @@ fn collect_construction_profile_setting_candidate(root: &Path, program_id: &str,
 }
 
 
+/// Kind advertised in the construction picker for a myproxy upstream.
+/// Missing or unknown values keep the historical SOCKS5 behavior.
+fn myproxy_construction_kind(proxy: &serde_json::Value) -> &'static str {
+    match proxy.get("proxy_protocol").and_then(|x| x.as_str()).unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "socks4" | "socks4a" => "socks4",
+        "http" | "http-connect" => "http",
+        "h2" | "http2" | "h2c" => "h2",
+        "h3" | "http3" | "quic" => "h3",
+        _ => "socks5",
+    }
+}
+
 fn collect_construction_myproxy_candidates(root: &Path, out: &mut Vec<ConstructionProxyEndpointCandidate>) {
     let active: ProfilesActive = read_json(&myproxy_active_path()).unwrap_or_default();
     let profiles_root = root.join("myproxy/profile");
@@ -262,10 +274,11 @@ fn collect_construction_myproxy_candidates(root: &Path, out: &mut Vec<Constructi
         let Some(profile) = profile_dir.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()) else { continue; };
         let enabled = active.profiles.get(&profile).map(|st| st.enabled).unwrap_or(false);
         let proxy: serde_json::Value = read_json(&profile_dir.join("proxy.json")).unwrap_or_else(|_| json!({}));
+        let kind = myproxy_construction_kind(&proxy);
         for port in parse_myproxy_ports_for_construction(&proxy) {
-            // myproxy upstreams are local SOCKS candidates, but myproxy cannot start the upstream server itself.
+            // myproxy upstreams are local proxy candidates, but myproxy cannot start the upstream server itself.
             // If the same port belongs to a real project endpoint, the Android picker prefers that real endpoint.
-            push_construction_candidate(out, "myproxy", Some(profile.clone()), Some("upstream".to_string()), port, "socks5", enabled, Some(profile_dir.join("app/uid/user_program")));
+            push_construction_candidate(out, "myproxy", Some(profile.clone()), Some("upstream".to_string()), port, kind, enabled, Some(profile_dir.join("app/uid/user_program")));
         }
     }
 }

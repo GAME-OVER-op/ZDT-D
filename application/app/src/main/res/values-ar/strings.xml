@@ -1122,6 +1122,15 @@ APatch: ‏10700+</string>
     <string name="myproxy_proto_mode_desc">اختر البروتوكولات التي يعيد TPROXY توجيهها لهذا الملف الشخصي. تُطبّق بعد إعادة تشغيل الخدمة.</string>
     <string name="myproxy_proto_mode_tcp">TCP</string>
     <string name="myproxy_proto_mode_tcp_udp">TCP + UDP</string>
+    <string name="myproxy_protocol_title">بروتوكول المنبع</string>
+    <string name="myproxy_protocol_desc">اختر البروتوكول الذي يستخدمه t2s للاتصال بخادم المنبع. يُطبّق بعد إعادة تشغيل الخدمة.</string>
+    <string name="myproxy_protocol_socks5">SOCKS5</string>
+    <string name="myproxy_protocol_socks4">SOCKS4</string>
+    <string name="myproxy_protocol_http">HTTP CONNECT</string>
+    <string name="myproxy_protocol_h2">HTTP/2</string>
+    <string name="myproxy_protocol_h3">HTTP/3</string>
+    <string name="myproxy_tls_name_label">اسم خادم TLS</string>
+    <string name="myproxy_tls_name_hint">اسم SNI / HTTP authority اختياري لـ HTTPS و HTTP/2 و HTTP/3. اتركه فارغًا لاشتقاقه من المضيف.</string>
 
     <string name="tab_opera_args">الوسائط</string>
     <string name="opera_args_api_proxy_title">وكيل API ‏(-api-proxy)</string>

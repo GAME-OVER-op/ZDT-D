@@ -94,6 +94,16 @@ pub struct ProxyConfig {
     pub user: String,
     #[serde(default)]
     pub pass: String,
+    /// Upstream proxy protocol passed to t2s (socks5/socks4/http/h2/h3).
+    ///
+    /// Legacy aliases are accepted and normalized by `normalize_defaults`:
+    /// socks -> socks5, socks4a -> socks4, http-connect -> http,
+    /// http2/h2c -> h2, http3/quic -> h3.
+    #[serde(default = "default_proxy_protocol")]
+    pub proxy_protocol: String,
+    /// Optional TLS server name (SNI / HTTP authority) for h2/h3/http upstreams.
+    #[serde(default)]
+    pub tls_server_name: String,
     #[serde(default)]
     pub wrapped_socks: WrappedSocksConfig,
     /// Transparent routing protocol selection for the TPROXY path (myproxy only).
@@ -118,6 +128,8 @@ impl Default for ProxyConfig {
             priority_speed_aware: false,
             user: String::new(),
             pass: String::new(),
+            proxy_protocol: default_proxy_protocol(),
+            tls_server_name: String::new(),
             wrapped_socks: WrappedSocksConfig::default(),
             proto_mode: "tcp_udp".to_string(),
         }
@@ -126,6 +138,20 @@ impl Default for ProxyConfig {
 
 fn default_proxy_port_value() -> Value { Value::from(1080u16) }
 fn default_backend_mode() -> String { "balance".to_string() }
+fn default_proxy_protocol() -> String { "socks5".to_string() }
+
+/// Map legacy upstream protocol names to the canonical t2s values.
+/// Unknown values are returned lowercased so `validate_proxy_config` can reject them.
+fn normalize_proxy_protocol(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "socks" | "socks5" => "socks5".to_string(),
+        "socks4" | "socks4a" => "socks4".to_string(),
+        "http" | "http-connect" => "http".to_string(),
+        "h2" | "http2" | "h2c" => "h2".to_string(),
+        "h3" | "http3" | "quic" => "h3".to_string(),
+        other => other.to_string(),
+    }
+}
 
 impl ProxyConfig {
     pub fn effective_ports(&self) -> Result<Vec<u16>> {
@@ -165,6 +191,8 @@ impl ProxyConfig {
             "tcp" => "tcp".to_string(),
             other => anyhow::bail!("invalid proto_mode: {other}; expected tcp or tcp_udp"),
         };
+        self.proxy_protocol = normalize_proxy_protocol(&self.proxy_protocol);
+        self.tls_server_name = self.tls_server_name.trim().to_string();
         Ok(())
     }
 
@@ -316,6 +344,8 @@ pub fn start_if_enabled() -> Result<()> {
                 priority_speed_aware: t2s_backend_mode == "priority" && plan.proxy.priority_speed_aware,
                 socks_user: Some(plan.proxy.user.as_str()),
                 socks_pass: Some(plan.proxy.pass.as_str()),
+                proxy_protocol: plan.proxy.proxy_protocol.as_str(),
+                proxy_tls_name: plan.proxy.tls_server_name.as_str(),
                 wrapped_socks_host: if plan.proxy.wrapped_socks.enabled() { Some(plan.proxy.wrapped_socks.host.as_str()) } else { None },
                 wrapped_socks_port: if plan.proxy.wrapped_socks.enabled() { Some(plan.proxy.wrapped_socks.port) } else { None },
                 wrapped_socks_user: Some(plan.proxy.wrapped_socks.user.as_str()),
@@ -436,6 +466,16 @@ pub fn validate_proxy_config(proxy: &ProxyConfig) -> Result<()> {
     if wu_empty ^ wpass_empty {
         anyhow::bail!("wrapped_socks user and pass must both be set or both be empty");
     }
+    match normalize_proxy_protocol(&proxy.proxy_protocol).as_str() {
+        "socks5" | "socks4" | "http" | "h2" | "h3" => {}
+        other => anyhow::bail!("invalid proxy_protocol: {other}; expected socks5, socks4, http, h2 or h3"),
+    }
+    let tls_name = proxy.tls_server_name.trim();
+    if !tls_name.is_empty()
+        && (tls_name.chars().any(char::is_whitespace) || tls_name.contains("://") || tls_name.contains('/'))
+    {
+        anyhow::bail!("invalid tls_server_name: {tls_name}; expected a bare hostname without scheme or path");
+    }
     match proxy.proto_mode.trim().to_ascii_lowercase().as_str() {
         "tcp" | "tcp_udp" => {}
         other => anyhow::bail!("invalid proto_mode: {other}; expected tcp or tcp_udp"),
@@ -527,4 +567,57 @@ pub fn ensure_valid_profile_name(name: &str) -> Result<()> {
         anyhow::bail!("profile name must contain only English letters/digits/_/-");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legacy_config_json() -> serde_json::Value {
+        serde_json::json!({
+            "host": "127.0.0.1",
+            "port": 1080,
+            "backend_mode": "balance",
+            "user": "",
+            "pass": "",
+            "wrapped_socks": {"host": "", "port": 0, "user": "", "pass": ""},
+            "proto_mode": "tcp_udp"
+        })
+    }
+
+    #[test]
+    fn legacy_proxy_config_without_protocol_stays_socks5() {
+        let mut cfg: ProxyConfig = serde_json::from_value(legacy_config_json()).expect("legacy config parses");
+        assert_eq!(cfg.proxy_protocol, "socks5");
+        assert_eq!(cfg.tls_server_name, "");
+        cfg.normalize_defaults().expect("legacy config normalizes");
+        assert_eq!(cfg.proxy_protocol, "socks5");
+        validate_proxy_config(&cfg).expect("legacy config validates");
+    }
+
+    #[test]
+    fn legacy_protocol_aliases_normalize_to_canonical_values() {
+        for (raw, expected) in [
+            ("", "socks5"),
+            ("socks", "socks5"),
+            ("socks4a", "socks4"),
+            ("http-connect", "http"),
+            ("h2c", "h2"),
+            ("http3", "h3"),
+        ] {
+            assert_eq!(normalize_proxy_protocol(raw), expected);
+        }
+    }
+
+    #[test]
+    fn new_protocol_fields_round_trip() {
+        let mut cfg: ProxyConfig = serde_json::from_value(legacy_config_json()).expect("legacy config parses");
+        cfg.proxy_protocol = "http".to_string();
+        cfg.tls_server_name = "proxy.example.com".to_string();
+        cfg.normalize_defaults().expect("config normalizes");
+        validate_proxy_config(&cfg).expect("config validates");
+        let value = serde_json::to_value(&cfg).expect("config serializes");
+        assert_eq!(value["proxy_protocol"], "http");
+        assert_eq!(value["tls_server_name"], "proxy.example.com");
+    }
 }

@@ -1122,6 +1122,15 @@ ZDT-D को सही तरह इंस्टॉल करने के ल�
     <string name="myproxy_proto_mode_desc">चुनें कि TPROXY इस प्रोफ़ाइल के लिए कौन-से प्रोटोकॉल रीडायरेक्ट करे। सेवा पुनः शुरू करने के बाद लागू होगा।</string>
     <string name="myproxy_proto_mode_tcp">TCP</string>
     <string name="myproxy_proto_mode_tcp_udp">TCP + UDP</string>
+    <string name="myproxy_protocol_title">अपस्ट्रीम प्रोटोकॉल</string>
+    <string name="myproxy_protocol_desc">चुनें कि t2s अपस्ट्रीम प्रॉक्सी से कनेक्ट करने के लिए कौन सा प्रोटोकॉल उपयोग करे। सेवा रीस्टार्ट के बाद लागू होता है।</string>
+    <string name="myproxy_protocol_socks5">SOCKS5</string>
+    <string name="myproxy_protocol_socks4">SOCKS4</string>
+    <string name="myproxy_protocol_http">HTTP CONNECT</string>
+    <string name="myproxy_protocol_h2">HTTP/2</string>
+    <string name="myproxy_protocol_h3">HTTP/3</string>
+    <string name="myproxy_tls_name_label">TLS सर्वर नाम</string>
+    <string name="myproxy_tls_name_hint">HTTPS, HTTP/2 और HTTP/3 के लिए वैकल्पिक SNI / HTTP authority। होस्ट से प्राप्त करने के लिए खाली छोड़ें।</string>
 
     <string name="tab_opera_args">आर्ग्युमेंट</string>
     <string name="opera_args_api_proxy_title">API प्रॉक्सी (-api-proxy)</string>

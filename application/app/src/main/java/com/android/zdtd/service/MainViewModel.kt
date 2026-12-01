@@ -34,6 +34,7 @@ import com.android.zdtd.service.components.RootBinaryComponentState
 import com.android.zdtd.service.io.ExternalTextImport
 import com.android.zdtd.service.io.StrategicUploadResult
 import com.android.zdtd.service.io.VpnConfigFile
+import com.android.zdtd.service.io.publishImportedBackupCommand
 import com.android.zdtd.service.io.uploadPickedStrategicFile
 import com.android.zdtd.service.io.uploadVpnConfigDocument
 import com.android.zdtd.service.remote.RemoteControlCenter
@@ -3372,13 +3373,11 @@ fi""".trimIndent()
         return@launchIO
       }
 
-      root.execRootSh("mkdir -p ${shQuote(backupDirPath)} 2>/dev/null || true")
       val tsForFile = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
       val name = "ZDT-D_backup_${tsForFile}_import.zdtb"
-      val dest = "${backupDirPath}/${name}"
       _backup.update { st -> st.copy(progressText = str(R.string.mv_auto_036), progressPercent = 60) }
 
-      val r = root.execRootSh("cp -f ${shQuote(tmp.absolutePath)} ${shQuote(dest)} 2>/dev/null || cat ${shQuote(tmp.absolutePath)} > ${shQuote(dest)}; chmod 0644 ${shQuote(dest)} 2>/dev/null || true")
+      val r = root.execRoot(publishImportedBackupCommand(tmp.absolutePath, backupDirPath, name))
       runCatching { tmp.delete() }
       if (!r.isSuccess) {
         val err = (r.out + r.err).joinToString("\n").trim()
@@ -3439,12 +3438,10 @@ fi""".trimIndent()
         return@launchIO
       }
 
-      root.execRootSh("mkdir -p ${shQuote(backupDirPath)} 2>/dev/null || true")
       val tsForFile = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
       val importedName = "ZDT-D_backup_${tsForFile}_external.zdtb"
-      val dest = "${backupDirPath}/${importedName}"
       _backup.update { st -> st.copy(progressText = str(R.string.mv_auto_036), progressPercent = 70) }
-      val r = root.execRootSh("cp -f ${shQuote(tmp.absolutePath)} ${shQuote(dest)} 2>/dev/null || cat ${shQuote(tmp.absolutePath)} > ${shQuote(dest)}; chmod 0644 ${shQuote(dest)} 2>/dev/null || true")
+      val r = root.execRoot(publishImportedBackupCommand(tmp.absolutePath, backupDirPath, importedName))
       runCatching { tmp.delete() }
       if (!r.isSuccess) {
         val err = (r.out + r.err).joinToString("\n").trim()

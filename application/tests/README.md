@@ -94,6 +94,15 @@ with `io/VpnConfigDocument.kt`, `io/ExternalTextImport.kt`, coroutines core, and
 the SDK's `android.jar`. Run `com.android.zdtd.service.io.VpnConfigDocumentTestKt`
 to check staging/transport on IO and temporary file cleanup on rejection or cancellation.
 
+On Linux, compile `backup-import/BackupImportPublishTest.kt` with
+`io/BackupImportPublish.kt` and run
+`com.android.zdtd.service.io.BackupImportPublishTestKt`. It runs the generated
+shell script in disposable directories without root, using real or simulated
+copy and rename commands. It checks that failures and skipped renames do not
+report success, existing backups are left intact, and a successful import
+publishes exactly the staged payload and cleans up. It does not run archive
+validation, restoration, or Android's storage layer.
+
 `app-update/ApkUpdateBannerTest.kt` is a JVM check for APK banner visibility.
 Compile it with `AppUpdate.kt` against the compiled root app (`ApiModels` and
 `BuildConfig`), then run `com.android.zdtd.service.ApkUpdateBannerTestKt`.

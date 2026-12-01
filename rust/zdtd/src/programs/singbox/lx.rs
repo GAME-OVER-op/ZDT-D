@@ -2,7 +2,7 @@
 use anyhow::{bail, Context, Result};
 
 pub use crate::common::profile::{ActiveProfiles, ProfileState};
-use log::info;
+use log::{info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
@@ -389,34 +389,57 @@ fn prepare_runtime_config(config_path: &Path, endpoint_resolve: bool) -> Result<
 }
 
 fn resolve_singbox_outbound_servers(value: &mut Value) -> Result<Vec<String>> {
+    resolve_singbox_outbound_servers_with(value, crate::platform::android::dns::resolve_ipv4_all)
+}
+
+fn resolve_singbox_outbound_servers_with(
+    value: &mut Value,
+    mut lookup: impl FnMut(&str) -> Vec<String>,
+) -> Result<Vec<String>> {
     let mut cache = BTreeMap::<String, Vec<String>>::new();
     let mut endpoint_ips = BTreeSet::<String>::new();
+    let mut resolve = |obj: &mut Map<String, Value>, field: &str, label: &str| {
+        resolve_singbox_host_field(obj, field, label, &mut cache, &mut endpoint_ips, &mut lookup)
+    };
 
-    if let Some(outbounds) = value
-        .as_object_mut()
-        .and_then(|obj| obj.get_mut("outbounds"))
-        .and_then(Value::as_array_mut)
-    {
-        for outbound in outbounds {
-            let Some(obj) = outbound.as_object_mut() else { continue };
-            resolve_singbox_host_field(obj, "server", "outbound server", &mut cache, &mut endpoint_ips)?;
+    if let Some(outbounds) = value.get_mut("outbounds").and_then(Value::as_array_mut) {
+        for outbound in outbounds.iter_mut().filter_map(Value::as_object_mut) {
+            if let Some(host) = resolve(outbound, "server", "outbound server")? {
+                preserve_singbox_xhttp_host(outbound, &host);
+                preserve_singbox_outbound_tls_name(outbound, host);
+            }
         }
     }
 
-    // Since sing-box 1.12 WireGuard/AmneziaWG uses an endpoint entry.  Resolve
-    // peer hostnames in the runtime copy too, otherwise TUN escape routing only
-    // knows about classic outbounds and an AWG endpoint can route into itself.
-    if let Some(endpoints) = value
-        .as_object_mut()
-        .and_then(|obj| obj.get_mut("endpoints"))
-        .and_then(Value::as_array_mut)
-    {
-        for endpoint in endpoints {
-            let Some(endpoint_obj) = endpoint.as_object_mut() else { continue };
-            let Some(peers) = endpoint_obj.get_mut("peers").and_then(Value::as_array_mut) else { continue };
-            for peer in peers {
-                let Some(peer_obj) = peer.as_object_mut() else { continue };
-                resolve_singbox_host_field(peer_obj, "address", "endpoint peer", &mut cache, &mut endpoint_ips)?;
+    if let Some(endpoints) = value.get_mut("endpoints").and_then(Value::as_array_mut) {
+        for endpoint in endpoints.iter_mut().filter_map(Value::as_object_mut) {
+            // OpenVPN clients have either one server or a list of remotes.
+            // Leave URLs and other endpoint-specific fields to the core.
+            if endpoint.get("type").and_then(Value::as_str) == Some("openvpn-client") {
+                let ipv6_only = singbox_openvpn_ipv6_only(endpoint, false);
+                let mut resolve_remote = |node: &mut Map<String, Value>, label: &str| {
+                    // Keep the core's DNS and failover available if pre-resolution fails.
+                    if let Err(err) = resolve(node, "server", label) {
+                        warn!("sing-box-lx: {err}; leaving the hostname for OpenVPN");
+                    }
+                };
+                if !ipv6_only {
+                    resolve_remote(endpoint, "OpenVPN server");
+                }
+                if let Some(remotes) = endpoint.get_mut("servers").and_then(Value::as_array_mut) {
+                    for remote in remotes.iter_mut().filter_map(Value::as_object_mut) {
+                        if !singbox_openvpn_ipv6_only(remote, ipv6_only) {
+                            resolve_remote(remote, "OpenVPN remote");
+                        }
+                    }
+                }
+            }
+
+            // WireGuard/AmneziaWG peers need their own escape routes as well.
+            if let Some(peers) = endpoint.get_mut("peers").and_then(Value::as_array_mut) {
+                for peer in peers.iter_mut().filter_map(Value::as_object_mut) {
+                    resolve(peer, "address", "endpoint peer")?;
+                }
             }
         }
     }
@@ -430,7 +453,8 @@ fn resolve_singbox_host_field(
     label: &str,
     cache: &mut BTreeMap<String, Vec<String>>,
     endpoint_ips: &mut BTreeSet<String>,
-) -> Result<()> {
+    lookup: &mut impl FnMut(&str) -> Vec<String>,
+) -> Result<Option<String>> {
     let Some(server) = obj
         .get(field)
         .and_then(Value::as_str)
@@ -438,41 +462,91 @@ fn resolve_singbox_host_field(
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
     else {
-        return Ok(());
+        return Ok(None);
     };
 
     if server.parse::<Ipv4Addr>().is_ok() {
         endpoint_ips.insert(server);
-        return Ok(());
+        return Ok(None);
     }
     if server.parse::<IpAddr>().is_ok() || server.contains(':') {
-        return Ok(());
+        return Ok(None);
     }
 
-    let lookup_host = server.trim_end_matches('.').to_string();
-    let ips = if let Some(cached) = cache.get(&lookup_host) {
-        cached.clone()
-    } else {
-        let resolved = crate::platform::android::dns::resolve_ipv4_all(&lookup_host);
-        if resolved.is_empty() {
-            bail!("cannot resolve sing-box-lx {} host '{}' to IPv4", label, server);
-        }
-        cache.insert(lookup_host.clone(), resolved.clone());
-        resolved
+    let lookup_host = server.trim_end_matches('.');
+    let ips = cache.entry(lookup_host.to_owned()).or_insert_with(|| lookup(lookup_host));
+    let Some(selected) = ips.first() else {
+        bail!("cannot resolve sing-box-lx {} host '{}' to IPv4", label, server);
     };
 
-    let selected = ips
-        .first()
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("empty IPv4 result for sing-box-lx {} host '{}'", label, server))?;
-    obj.insert(field.to_string(), Value::String(selected.clone()));
-    for ip in ips {
-        if ip.parse::<Ipv4Addr>().is_ok() {
-            endpoint_ips.insert(ip);
+    obj.insert(field.to_owned(), Value::String(selected.clone()));
+    endpoint_ips.extend(ips.iter().filter(|ip| ip.parse::<Ipv4Addr>().is_ok()).cloned());
+    info!("sing-box-lx: resolved {} {} -> {}", label, server, selected);
+    Ok(Some(server))
+}
+
+fn preserve_singbox_outbound_tls_name(outbound: &mut Map<String, Value>, host: String) {
+    let masque = outbound.get("type").and_then(Value::as_str) == Some("masque");
+    if masque {
+        // The Cloudflare profile has its own default SNI. Only the standard
+        // profile falls back to the server name, and it may use the old `sni` key.
+        if outbound.get("profile").and_then(Value::as_str) != Some("standard")
+            || outbound.get("sni").and_then(Value::as_str).is_some_and(|sni| !sni.is_empty())
+        {
+            return;
+        }
+        let tls = outbound.entry("tls".to_owned()).or_insert(Value::Null);
+        if tls.is_null() {
+            *tls = json!({});
         }
     }
-    info!("sing-box-lx: resolved {} {} -> {}", label, server, selected);
-    Ok(())
+    let Some(tls) = outbound.get_mut("tls").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if (!masque && tls.get("enabled").and_then(Value::as_bool) != Some(true))
+        || (masque && tls.get("disable_sni").and_then(Value::as_bool) == Some(true))
+    {
+        return;
+    }
+    if singbox_string_is_unset(tls.get("server_name")) {
+        tls.insert("server_name".to_owned(), Value::String(host));
+    }
+}
+
+fn preserve_singbox_xhttp_host(outbound: &mut Map<String, Value>, host: &str) {
+    // XHTTP with TLS defaults to the TLS server name. Without TLS it uses the
+    // dial address (including the port), which was a hostname before lookup.
+    if outbound
+        .get("tls")
+        .and_then(|tls| tls.get("enabled"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return;
+    }
+    let Some(port) = outbound.get("server_port").and_then(Value::as_u64) else {
+        return;
+    };
+    let Some(transport) = outbound.get_mut("transport").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if transport.get("type").and_then(Value::as_str) == Some("xhttp")
+        && singbox_string_is_unset(transport.get("host"))
+    {
+        transport.insert("host".to_owned(), Value::String(format!("{host}:{port}")));
+    }
+}
+
+fn singbox_string_is_unset(value: Option<&Value>) -> bool {
+    matches!(value, None | Some(Value::Null)) || value.and_then(Value::as_str) == Some("")
+}
+
+fn singbox_openvpn_ipv6_only(node: &Map<String, Value>, inherited: bool) -> bool {
+    match node.get("network").and_then(Value::as_str) {
+        Some("tcp6" | "udp6") => true,
+        None | Some("") => inherited,
+        Some(_) => false,
+    }
 }
 
 fn collect_singbox_outbound_ipv4s(value: &Value) -> Vec<String> {
@@ -484,6 +558,14 @@ fn collect_singbox_outbound_ipv4s(value: &Value) -> Vec<String> {
     }
     if let Some(endpoints) = value.get("endpoints").and_then(Value::as_array) {
         for endpoint in endpoints {
+            if endpoint.get("type").and_then(Value::as_str) == Some("openvpn-client") {
+                collect_singbox_ipv4_field(endpoint.as_object(), "server", &mut out);
+                if let Some(remotes) = endpoint.get("servers").and_then(Value::as_array) {
+                    for remote in remotes {
+                        collect_singbox_ipv4_field(remote.as_object(), "server", &mut out);
+                    }
+                }
+            }
             let Some(peers) = endpoint
                 .as_object()
                 .and_then(|obj| obj.get("peers"))
@@ -1062,4 +1144,144 @@ fn ensure_dir(path: &str) -> Result<()> {
 
 fn ensure_file(path: &str) -> Result<()> {
     crate::programs::singbox::family::ensure_file(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolve_outbounds(config: &mut Value) {
+        resolve_singbox_outbound_servers_with(config, |_| vec!["192.0.2.10".to_owned()]).unwrap();
+    }
+
+    #[test]
+    fn resolves_openvpn_and_amneziawg_servers_in_runtime_copy() {
+        let config = json!({
+            "endpoints": [
+                {"type": "wireguard", "address": ["10.0.0.2/32"], "peers": [
+                    {"address": "shared.test.", "port": 51820}
+                ]},
+                {"type": "openvpn-client", "server": "shared.test", "server_port": 1194,
+                 "tls": {"server_name": "certificate.test"}},
+                {"type": "openvpn-client", "servers": [
+                    {"server": "backup.test", "server_port": 443, "network": "tcp"},
+                    {"server": "192.0.2.30", "server_port": 1194}
+                ]}
+            ],
+            "dns": {"servers": [{"type": "https", "server": "dns.test"}]},
+            "route": {"rules": [{"domain": "site.test", "outbound": "proxy"}]}
+        });
+        let mut runtime = config.clone();
+        let mut queries = Vec::new();
+        let ips = resolve_singbox_outbound_servers_with(&mut runtime, |host| {
+            queries.push(host.to_owned());
+            match host {
+                "shared.test" => vec!["192.0.2.10".to_owned(), "192.0.2.11".to_owned()],
+                "backup.test" => vec!["192.0.2.20".to_owned()],
+                _ => panic!("unexpected lookup"),
+            }
+        }).unwrap();
+
+        assert_eq!(queries, ["shared.test", "backup.test"]);
+        assert_eq!(ips, ["192.0.2.10", "192.0.2.11", "192.0.2.20", "192.0.2.30"]);
+        assert_eq!(runtime["endpoints"][0]["peers"][0]["address"], "192.0.2.10");
+        assert_eq!(runtime["endpoints"][0]["address"], config["endpoints"][0]["address"]);
+        assert_eq!(runtime["endpoints"][1]["server"], "192.0.2.10");
+        assert_eq!(runtime["endpoints"][1]["tls"], config["endpoints"][1]["tls"]);
+        assert_eq!(runtime["endpoints"][2]["servers"][0], json!({
+            "server": "192.0.2.20", "server_port": 443, "network": "tcp"
+        }));
+        assert_eq!(runtime["dns"], config["dns"]);
+        assert_eq!(runtime["route"], config["route"]);
+    }
+
+    #[test]
+    fn preserves_implicit_tls_names_and_explicit_settings() {
+        let mut config = json!({"outbounds": [
+            {"type": "trusttunnel", "server": "server.test", "tls": {"enabled": true}},
+            {"type": "vless", "server": "server.test", "tls": {"enabled": true, "server_name": "explicit.test"}},
+            {"type": "vless", "server": "server.test", "tls": {"enabled": false}}
+        ]});
+
+        resolve_outbounds(&mut config);
+
+        assert_eq!(config["outbounds"][0]["server"], "192.0.2.10");
+        assert_eq!(config["outbounds"][0]["tls"]["server_name"], "server.test");
+        assert_eq!(config["outbounds"][1]["tls"]["server_name"], "explicit.test");
+        assert_eq!(config["outbounds"][2]["tls"], json!({"enabled": false}));
+    }
+
+    #[test]
+    fn preserves_masque_profile_defaults_and_legacy_sni() {
+        let mut config = json!({"outbounds": [
+            {"type": "masque", "server": "server.test"},
+            {"type": "masque", "server": "server.test", "profile": "standard"},
+            {"type": "masque", "server": "server.test", "profile": "standard", "sni": "explicit.test"},
+            {"type": "masque", "server": "server.test", "profile": "standard", "tls": {"disable_sni": true}}
+        ]});
+
+        resolve_outbounds(&mut config);
+
+        assert!(config["outbounds"][0].get("tls").is_none());
+        assert_eq!(config["outbounds"][1]["tls"]["server_name"], "server.test");
+        assert_eq!(config["outbounds"][2]["sni"], "explicit.test");
+        assert!(config["outbounds"][2].get("tls").is_none());
+        assert_eq!(config["outbounds"][3]["tls"], json!({"disable_sni": true}));
+    }
+
+    #[test]
+    fn preserves_xhttp_host_separately_from_dial_address() {
+        let mut config = json!({"outbounds": [
+            {"type": "vless", "server": "server.test", "server_port": 80, "transport": {"type": "xhttp", "path": "/proxy/"}},
+            {"type": "vless", "server": "server.test", "server_port": 80, "transport": {"type": "xhttp", "host": "explicit.test"}},
+            {"type": "vless", "server": "server.test", "server_port": 443, "transport": {"type": "xhttp"}, "tls": {"enabled": true}}
+        ]});
+
+        resolve_outbounds(&mut config);
+
+        assert_eq!(config["outbounds"][0]["server"], "192.0.2.10");
+        assert_eq!(config["outbounds"][0]["transport"], json!({
+            "type": "xhttp", "host": "server.test:80", "path": "/proxy/"
+        }));
+        assert_eq!(config["outbounds"][1]["transport"]["host"], "explicit.test");
+        assert!(config["outbounds"][2]["transport"].get("host").is_none());
+        assert_eq!(config["outbounds"][2]["tls"]["server_name"], "server.test");
+    }
+
+    #[test]
+    fn leaves_ipv6_and_unresolved_openvpn_remotes_for_the_core() {
+        let mut config = json!({"endpoints": [
+            {"type": "openvpn-client", "network": "udp6", "servers": [
+                {"server": "ipv6.test", "server_port": 1194},
+                {"server": "missing.test", "server_port": 1194, "network": "udp4"},
+                {"server": "backup.test", "server_port": 443, "network": "tcp4"}
+            ]},
+            {"type": "openconnect", "server": "https://vpn.test:8443/auth"}
+        ]});
+        let ips = resolve_singbox_outbound_servers_with(&mut config, |host| match host {
+            "missing.test" => Vec::new(),
+            "backup.test" => vec!["192.0.2.20".to_owned()],
+            _ => panic!("unexpected lookup"),
+        }).unwrap();
+
+        assert_eq!(ips, ["192.0.2.20"]);
+        assert_eq!(config["endpoints"][0]["servers"][0]["server"], "ipv6.test");
+        assert_eq!(config["endpoints"][0]["servers"][1]["server"], "missing.test");
+        assert_eq!(config["endpoints"][0]["servers"][2]["server"], "192.0.2.20");
+        assert_eq!(config["endpoints"][1]["server"], "https://vpn.test:8443/auth");
+    }
+
+    #[test]
+    fn collects_literal_openvpn_ipv4s_without_resolving() {
+        let config = json!({"endpoints": [
+            {"type": "openvpn-client", "server": "192.0.2.10"},
+            {"type": "openvpn-client", "servers": [
+                {"server": "192.0.2.10"}, {"server": "192.0.2.20"}, {"server": "2001:db8::1"},
+                {"server": "server.test"}
+            ]},
+            {"type": "other", "server": "192.0.2.30"}
+        ]});
+
+        assert_eq!(collect_singbox_outbound_ipv4s(&config), ["192.0.2.10", "192.0.2.20"]);
+    }
 }

@@ -642,9 +642,10 @@ fun ConstructionStudioScreen(
       val connectPort = connectFrom.id.substringAfter("t2s:", "").substringBefore(":").toIntOrNull()?.takeIf { it > 0 }
       val sourceT2sListenPort = connectPort?.let { webPort -> report.t2sInstances.firstOrNull { it.webPort == webPort }?.listenPort }
       val connectPoll = connectPort?.let { t2sPolls[it] }
+      val sourceProtocol = connectPoll?.state?.instance?.proxyProtocol ?: "socks5"
       val connectedAddrs = connectPoll?.state?.backends?.map { it.addr }?.toSet().orEmpty()
-      val connectCandidates = remember(constructionEndpoints, connectedAddrs, report.proxyEndpoints, sourceT2sListenPort) {
-        mergeConstructionCandidates(constructionEndpoints, connectedAddrs, report.proxyEndpoints, sourceT2sListenPort)
+      val connectCandidates = remember(constructionEndpoints, connectedAddrs, report.proxyEndpoints, sourceT2sListenPort, sourceProtocol) {
+        mergeConstructionCandidates(constructionEndpoints, connectedAddrs, report.proxyEndpoints, sourceT2sListenPort, sourceProtocol)
       }
 
       fun finishT2sBackend(endpoint: ApiModels.ConstructionProxyEndpointCandidate, disconnect: Boolean) {
@@ -658,7 +659,10 @@ fun ConstructionStudioScreen(
             val client = T2sApiClient(rootManager, port)
             val host = endpoint.host.ifBlank { "127.0.0.1" }
             val addr = "$host:${endpoint.port}"
-            runCatching { if (disconnect) client.removeBackend(addr) else client.addBackend(host, endpoint.port) }
+            runCatching {
+              if (disconnect) client.removeBackend(addr)
+              else client.addBackend(host, endpoint.port, protocol = constructionUpstreamProtocol(endpoint.kind))
+            }
             runCatching { client.recheckBackends() }
             if (!disconnect) {
               emptyMap()
@@ -1432,11 +1436,18 @@ private fun StudioConnectSheet(
   }
 }
 
+private fun constructionUpstreamProtocol(kind: String): String =
+  when (val normalized = kind.lowercase()) {
+    "mixed", "t2s" -> "socks5"
+    else -> normalized
+  }
+
 private fun mergeConstructionCandidates(
   candidates: List<ApiModels.ConstructionProxyEndpointCandidate>,
   connectedAddrs: Set<String>,
   proxyEndpoints: List<ApiModels.TrafficBackendPort>,
   sourceT2sListenPort: Int?,
+  sourceProtocol: String,
 ): List<ApiModels.ConstructionProxyEndpointCandidate> {
   val byAddr = LinkedHashMap<String, ApiModels.ConstructionProxyEndpointCandidate>()
   fun putBest(candidate: ApiModels.ConstructionProxyEndpointCandidate) {
@@ -1451,12 +1462,12 @@ private fun mergeConstructionCandidates(
     .asSequence()
     .filter { it.enabled }
     .filterNot { normalizeRouteProgramId(it.programId) == "t2s" && sourceT2sListenPort != null && it.port == sourceT2sListenPort }
+    .filter { candidate ->
+      (candidate.running && constructionUpstreamProtocol(candidate.kind) == sourceProtocol) ||
+        connectedAddrs.any { it.endsWith(":${candidate.port}") }
+    }
     .forEach(::putBest)
   return byAddr.values
-    .filter { candidate ->
-      val host = candidate.host.ifBlank { "127.0.0.1" }
-      candidate.running || connectedAddrs.any { it == "$host:${candidate.port}" || it.endsWith(":${candidate.port}") }
-    }
     .sortedWith(compareBy<ApiModels.ConstructionProxyEndpointCandidate> { !it.running }.thenBy { constructionEndpointTitle(it, proxyEndpoints) }.thenBy { it.port })
 }
 

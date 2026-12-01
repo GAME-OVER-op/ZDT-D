@@ -255,11 +255,12 @@ fn collect_construction_profile_setting_candidate(root: &Path, program_id: &str,
 /// Kind advertised in the construction picker for a myproxy upstream.
 /// Missing or unknown values keep the historical SOCKS5 behavior.
 fn myproxy_construction_kind(proxy: &serde_json::Value) -> &'static str {
-    match proxy.get("proxy_protocol").and_then(|x| x.as_str()).unwrap_or("").trim().to_ascii_lowercase().as_str() {
-        "socks4" | "socks4a" => "socks4",
-        "http" | "http-connect" => "http",
-        "h2" | "http2" | "h2c" => "h2",
-        "h3" | "http3" | "quic" => "h3",
+    let protocol = proxy.get("proxy_protocol").and_then(|value| value.as_str()).unwrap_or_default();
+    match crate::programs::myproxy::normalize_proxy_protocol(protocol).as_str() {
+        "socks4" => "socks4",
+        "http" => "http",
+        "h2" => "h2",
+        "h3" => "h3",
         _ => "socks5",
     }
 }

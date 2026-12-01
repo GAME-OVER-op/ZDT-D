@@ -3,30 +3,32 @@
 //! The CLI/backend decide which proxy protocol a backend speaks; this module
 //! turns that decision plus a target address into a single stream that the
 //! existing relay code can treat like a plain TCP connection. SOCKS5 keeps the
-//! established direct path; the other protocols either hand back the raw TCP
-//! socket after their handshake or bridge an HTTP/2 / HTTP/3 CONNECT stream
-//! into a `DuplexStream`.
+//! established direct path; the other protocols adapt their TCP/TLS socket
+//! or CONNECT stream to the same I/O interface.
 //!
 //! No module here performs DNS resolution or any request to the public
 //! internet: all I/O goes to the configured backend address.
 
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
-use bytes::Buf;
-use futures::{future, StreamExt};
+use bytes::{Buf, Bytes};
+use h3::ConnectionState;
+use http::{uri::Authority, StatusCode, Version};
 use serde::{Deserialize, Serialize};
 use std::{
-    future::Future,
+    borrow::Cow,
+    future::{poll_fn, Future},
     io,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     sync::Arc,
-    task::{Context as TaskContext, Poll},
+    task::{ready, Context as TaskContext, Poll},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream, ReadBuf},
     net::TcpStream,
+    sync::oneshot,
     task::JoinHandle,
 };
 
@@ -36,8 +38,7 @@ use crate::coord::DialPurpose;
 
 /// Maximum accepted HTTP/1.x response head before we give up.
 const MAX_HTTP_HEAD_BYTES: usize = 16 * 1024;
-/// Capacity of the in-process bridge used by HTTP/2 and HTTP/3 tunnels, and
-/// the size of each read buffer feeding it.
+/// Bound the amount of data read or queued in a single tunnel write.
 const TUNNEL_BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +66,7 @@ impl ProxyProtocol {
         match raw.trim().to_ascii_lowercase().as_str() {
             "socks5" | "socks" => Ok(Self::Socks5),
             "socks4" | "socks4a" => Ok(Self::Socks4),
-            "http" | "http1" | "connect" | "http_connect" => Ok(Self::HttpConnect),
+            "http" | "http1" | "connect" | "http-connect" | "http_connect" => Ok(Self::HttpConnect),
             "h2" | "http2" | "h2c" | "http2_connect" => Ok(Self::Http2Connect),
             "h3" | "http3" | "quic" | "http3_connect" => Ok(Self::Http3Connect),
             _ => Err(anyhow!("unknown upstream proxy protocol: {}", raw)),
@@ -85,18 +86,15 @@ impl ProxyProtocol {
     }
 
     /// Only SOCKS5 can carry UDP datagrams through an upstream proxy.
-    #[allow(dead_code)]
     pub fn supports_udp(&self) -> bool {
         matches!(self, Self::Socks5)
     }
 
-    /// Whether an upstream connection is TLS protected.
-    ///
-    /// H3 is always TLS (QUIC). H2 may be plaintext h2c or TLS depending on
-    /// `UpstreamConfig::tls_server_name`, which is not available here; callers
-    /// that need the exact answer must inspect that field themselves. The
-    /// conservative `false` means "not necessarily TLS".
-    #[allow(dead_code)]
+    pub fn supports_tls_name(&self) -> bool {
+        matches!(self, Self::HttpConnect | Self::Http2Connect | Self::Http3Connect)
+    }
+
+    /// Whether the protocol always uses TLS, even without a TLS name.
     pub fn is_tls(&self) -> bool {
         matches!(self, Self::Http3Connect)
     }
@@ -110,10 +108,16 @@ pub struct UpstreamConfig {
     pub username: Option<String>,
     #[serde(default)]
     pub password: Option<String>,
-    /// Present value selects TLS for HTTP/2 (even when empty, in which case
-    /// the backend IP is used as SNI fallback). HTTP/3 always uses TLS.
+    /// Selects TLS for HTTP/1.1 or H2. With an explicitly empty name the
+    /// certificate must match the backend IP. HTTP/3 always uses TLS.
     #[serde(default)]
     pub tls_server_name: Option<String>,
+}
+
+impl UpstreamConfig {
+    fn uses_tls(&self) -> bool {
+        self.protocol.is_tls() || (self.protocol.supports_tls_name() && self.tls_server_name.is_some())
+    }
 }
 
 /// Legacy configs never carried a protocol. Keep deserialization lenient so a
@@ -133,12 +137,27 @@ where
     Ok(parsed.unwrap_or_default())
 }
 
-/// The stream handed to the relay loop. `Tcp` is the raw socket after a
-/// SOCKS4 / HTTP/1.1 CONNECT handshake; `Tunneled` is an in-process bridge to
-/// an HTTP/2 or HTTP/3 CONNECT stream.
+pub trait ProxyIo: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> ProxyIo for T {}
+
+/// The stream handed to the relay loop. Keep the existing raw TCP path for
+/// direct and SOCKS connections; adapt HTTP transports behind the same API.
 pub enum UpstreamStream {
     Tcp(TcpStream),
-    Tunneled(DuplexStream),
+    Http(Box<dyn ProxyIo>),
+    Quic {
+        stream: DuplexStream,
+        relay: JoinHandle<()>,
+        send_finished: Option<oneshot::Receiver<()>>,
+    },
+}
+
+impl Drop for UpstreamStream {
+    fn drop(&mut self) {
+        if let Self::Quic { relay, .. } = self {
+            relay.abort();
+        }
+    }
 }
 
 impl UpstreamStream {
@@ -148,7 +167,7 @@ impl UpstreamStream {
     pub fn peer_addr(&self) -> io::Result<SocketAddr> {
         match self {
             Self::Tcp(stream) => stream.peer_addr(),
-            Self::Tunneled(_) => Err(io::Error::new(
+            Self::Http(_) | Self::Quic { .. } => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "tunneled upstream stream has no peer address",
             )),
@@ -164,7 +183,8 @@ impl AsyncRead for UpstreamStream {
     ) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Tcp(stream) => Pin::new(stream).poll_read(cx, buf),
-            Self::Tunneled(stream) => Pin::new(stream).poll_read(cx, buf),
+            Self::Http(stream) => Pin::new(stream).poll_read(cx, buf),
+            Self::Quic { stream, .. } => Pin::new(stream).poll_read(cx, buf),
         }
     }
 }
@@ -177,21 +197,34 @@ impl AsyncWrite for UpstreamStream {
     ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
             Self::Tcp(stream) => Pin::new(stream).poll_write(cx, buf),
-            Self::Tunneled(stream) => Pin::new(stream).poll_write(cx, buf),
+            Self::Http(stream) => Pin::new(stream).poll_write(cx, buf),
+            Self::Quic { stream, .. } => Pin::new(stream).poll_write(cx, buf),
         }
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Tcp(stream) => Pin::new(stream).poll_flush(cx),
-            Self::Tunneled(stream) => Pin::new(stream).poll_flush(cx),
+            Self::Http(stream) => Pin::new(stream).poll_flush(cx),
+            Self::Quic { stream, .. } => Pin::new(stream).poll_flush(cx),
         }
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Tcp(stream) => Pin::new(stream).poll_shutdown(cx),
-            Self::Tunneled(stream) => Pin::new(stream).poll_shutdown(cx),
+            Self::Http(stream) => Pin::new(stream).poll_shutdown(cx),
+            Self::Quic { stream, send_finished, .. } => {
+                ready!(Pin::new(stream).poll_shutdown(cx))?;
+                // DuplexStream shutdown only signals the relay. Do not let the
+                // caller discard its last buffered upload before we send FIN.
+                if let Some(finished) = send_finished {
+                    let sent = ready!(Pin::new(finished).poll(cx));
+                    *send_finished = None;
+                    sent.map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "HTTP/3 send stream closed before FIN"))?;
+                }
+                Poll::Ready(Ok(()))
+            }
         }
     }
 }
@@ -223,8 +256,7 @@ pub async fn connect_upstream(
             Ok(UpstreamStream::Tcp(stream))
         }
         ProxyProtocol::HttpConnect => {
-            let stream = serialized(backend, purpose, connect_http_connect(backend, target, cfg, timeout)).await?;
-            Ok(UpstreamStream::Tcp(stream))
+            serialized(backend, purpose, connect_http_connect(backend, target, cfg, timeout)).await
         }
         ProxyProtocol::Http2Connect => {
             serialized(backend, purpose, connect_h2(backend, target, cfg, timeout)).await
@@ -235,9 +267,8 @@ pub async fn connect_upstream(
     }
 }
 
-/// Verify that a backend speaks the configured proxy protocol without opening
-/// any user traffic tunnel. This only talks to `backend`: SOCKS5 greeting,
-/// TCP connect for SOCKS4 / HTTP/1.1, or TLS + HTTP handshake for H2 / H3.
+/// Probe only `backend`, without sending a CONNECT to a destination. SOCKS4
+/// and HTTP/1.1 lack a protocol-level handshake, so probe the TCP/TLS layer.
 pub async fn probe_upstream(
     backend: SocketAddr,
     cfg: &UpstreamConfig,
@@ -257,8 +288,13 @@ pub async fn probe_upstream(
         }
         // SOCKS4 has no server greeting; a successful TCP connect is the
         // strongest protocol-level signal available without a target.
-        ProxyProtocol::Socks4 | ProxyProtocol::HttpConnect => {
+        ProxyProtocol::Socks4 => {
             serialized(backend, purpose, async { connect_tcp(backend, timeout).await.map(|_| ()) }).await
+        }
+        ProxyProtocol::HttpConnect => {
+            serialized(backend, purpose, async {
+                open_http_transport(backend, cfg, b"http/1.1", timeout).await.map(|_| ())
+            }).await
         }
         ProxyProtocol::Http2Connect => {
             serialized(backend, purpose, probe_h2(backend, cfg, timeout)).await
@@ -290,14 +326,27 @@ where
 }
 
 fn handshake_timeout(total: Duration) -> Duration {
-    total.min(Duration::from_secs(3)).max(Duration::from_millis(800))
+    total.min(Duration::from_secs(3))
 }
+
+/// A failure in the connection to the proxy itself, not to the target.
+/// CONNECT refusals and timeouts must not demote a backend by themselves.
+#[derive(Debug)]
+pub(crate) struct BackendFailure(&'static str);
+
+impl std::fmt::Display for BackendFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for BackendFailure {}
 
 async fn connect_tcp(backend: SocketAddr, timeout: Duration) -> Result<TcpStream> {
     tokio::time::timeout(timeout, TcpStream::connect(backend))
         .await
-        .context("upstream tcp connect timeout")?
-        .context("upstream tcp connect failed")
+        .context(BackendFailure("upstream TCP connect timeout"))?
+        .context(BackendFailure("upstream TCP connect failed"))
 }
 
 /// Match the previous CLI behaviour exactly: the old path only offered
@@ -310,34 +359,36 @@ fn socks_auth(cfg: &UpstreamConfig) -> Option<(String, String)> {
     }
 }
 
-/// `Some("")` still selects TLS for h2; the empty name falls back to the
-/// backend IP below. `None` means plaintext h2c.
-fn h2_uses_tls(cfg: &UpstreamConfig) -> bool {
-    cfg.tls_server_name.is_some()
-}
-
-fn tls_server_name(cfg: &UpstreamConfig, backend: SocketAddr) -> Result<String> {
+fn tls_server_name(cfg: &UpstreamConfig, backend: SocketAddr) -> String {
     let name = cfg.tls_server_name.as_deref().unwrap_or("").trim();
     if name.is_empty() {
-        Ok(backend.ip().to_string())
+        backend.ip().to_string()
     } else {
-        Ok(name.to_owned())
+        name.to_owned()
     }
 }
 
-/// RFC 3986 authority form of a target: domains with colons get bracketed,
-/// IPv6 `SocketAddr` already renders as `[addr]:port` via `Display`.
-fn target_authority(target: &TargetAddr) -> String {
-    match target {
-        TargetAddr::Ip(addr) => addr.to_string(),
-        TargetAddr::Domain(host, port) => {
-            if host.contains(':') {
-                format!("[{}]:{}", host, port)
-            } else {
-                format!("{}:{}", host, port)
-            }
+/// Build RFC authority form from the original target, not a Host/SNI hint.
+/// Require a bare hostname or IP before putting untrusted input on the wire.
+fn target_authority(target: &TargetAddr) -> Result<Authority> {
+    let (authority, port) = match target {
+        TargetAddr::Ip(SocketAddr::V6(addr)) if addr.scope_id() != 0 => {
+            anyhow::bail!("scoped IPv6 is not a valid HTTP CONNECT target");
         }
+        TargetAddr::Ip(addr) => (addr.to_string(), addr.port()),
+        TargetAddr::Domain(host, port) => match host.parse::<IpAddr>() {
+            Ok(ip) => (SocketAddr::new(ip, *port).to_string(), *port),
+            Err(_) => {
+                rustls::pki_types::DnsName::try_from(host.as_str())
+                    .map_err(|_| anyhow!("invalid HTTP CONNECT hostname"))?;
+                (format!("{host}:{port}"), *port)
+            }
+        },
+    };
+    if port == 0 {
+        anyhow::bail!("HTTP CONNECT requires a nonzero target port");
     }
+    authority.parse().context("invalid HTTP CONNECT authority")
 }
 
 fn basic_auth_value(cfg: &UpstreamConfig) -> Result<Option<String>> {
@@ -345,26 +396,74 @@ fn basic_auth_value(cfg: &UpstreamConfig) -> Result<Option<String>> {
         return Ok(None);
     };
     let password = cfg.password.as_deref().unwrap_or("");
+    validate_basic_auth(user, password)?;
     let credentials = format!("{}:{}", user, password);
     let encoded = base64::engine::general_purpose::STANDARD.encode(credentials.as_bytes());
     Ok(Some(format!("Basic {}", encoded)))
 }
 
+pub(crate) fn validate_basic_auth(user: &str, password: &str) -> Result<()> {
+    if user.contains(':') || user.chars().chain(password.chars()).any(char::is_control) {
+        anyhow::bail!("invalid HTTP proxy Basic credentials");
+    }
+    Ok(())
+}
+
 /// Explicit provider avoids the rustls "two features installed" panic when
 /// both `ring` (pulled in by quinn) and `aws-lc-rs` are enabled together.
 fn rustls_client_config(alpn: &[u8]) -> Result<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
-    let config = rustls::ClientConfig::builder_with_provider(provider)
+    client_config_with_roots(alpn, roots)
+}
+
+fn client_config_with_roots(alpn: &[u8], roots: rustls::RootCertStore) -> Result<rustls::ClientConfig> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .context("rustls protocol versions")?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    let mut config = config;
     config.alpn_protocols = vec![alpn.to_vec()];
     Ok(config)
+}
+
+async fn open_http_transport(
+    backend: SocketAddr,
+    cfg: &UpstreamConfig,
+    alpn: &[u8],
+    timeout: Duration,
+) -> Result<UpstreamStream> {
+    let tcp = connect_tcp(backend, timeout).await?;
+    if cfg.uses_tls() {
+        let tls = open_tls(tcp, tls_server_name(cfg, backend), rustls_client_config(alpn)?, alpn, timeout).await?;
+        Ok(UpstreamStream::Http(Box::new(tls)))
+    } else {
+        Ok(UpstreamStream::Tcp(tcp))
+    }
+}
+
+async fn open_tls(
+    tcp: TcpStream,
+    name: String,
+    config: rustls::ClientConfig,
+    alpn: &[u8],
+    timeout: Duration,
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
+    let server_name = rustls::pki_types::ServerName::try_from(name)
+        .map_err(|_| anyhow!(BackendFailure("invalid upstream TLS server name")))?;
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let tls = tokio::time::timeout(timeout, connector.connect(server_name, tcp))
+        .await
+        .context(BackendFailure("upstream TLS handshake timeout"))?
+        .context(BackendFailure("upstream TLS handshake failed"))?;
+    match tls.get_ref().1.alpn_protocol() {
+        Some(protocol) if protocol == alpn => Ok(tls),
+        // Older HTTPS proxies may not implement ALPN; HTTP/1.1 is the default.
+        None if alpn == b"http/1.1" => Ok(tls),
+        _ => Err(anyhow!(BackendFailure("upstream TLS ALPN mismatch"))),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -412,11 +511,13 @@ pub(crate) fn parse_socks4_reply(reply: &[u8]) -> Result<()> {
         return Err(anyhow!("short SOCKS4 reply: {} bytes", reply.len()));
     }
     if reply[0] != 0x00 {
-        return Err(anyhow!("invalid SOCKS4 reply version {:#x}", reply[0]));
+        return Err(anyhow!(BackendFailure("invalid SOCKS4 reply version")));
     }
     match reply[1] {
         0x5a => Ok(()),
-        code => Err(anyhow!("SOCKS4 CONNECT rejected, code {:#x}", code)),
+        0x5b => Err(anyhow!("SOCKS4 CONNECT rejected")),
+        0x5c | 0x5d => Err(anyhow!(BackendFailure("SOCKS4 user ID authentication rejected"))),
+        _ => Err(anyhow!(BackendFailure("invalid SOCKS4 reply status"))),
     }
 }
 
@@ -448,10 +549,10 @@ async fn connect_socks4(
 // ---------------------------------------------------------------------------
 
 pub(crate) fn build_http_connect_request(
-    authority: &str,
+    authority: &Authority,
     cfg: &UpstreamConfig,
 ) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(256 + authority.len() * 2);
+    let mut out = Vec::with_capacity(256 + authority.as_str().len() * 2);
     out.extend_from_slice(format!("CONNECT {} HTTP/1.1\r\n", authority).as_bytes());
     out.extend_from_slice(format!("Host: {}\r\n", authority).as_bytes());
     out.extend_from_slice(b"Proxy-Connection: Keep-Alive\r\n");
@@ -475,54 +576,61 @@ pub(crate) fn parse_http_status(head: &[u8]) -> Result<u16> {
     let line = std::str::from_utf8(&head[..end]).context("http status line is not UTF-8")?;
     let mut parts = line.split_whitespace();
     let version = parts.next().ok_or_else(|| anyhow!("empty http status line"))?;
-    if !version.starts_with("HTTP/") {
-        return Err(anyhow!("invalid http status line: {}", line));
+    if !matches!(version, "HTTP/1.0" | "HTTP/1.1") {
+        return Err(anyhow!("invalid HTTP/1.x proxy status line"));
     }
     let code = parts
         .next()
-        .ok_or_else(|| anyhow!("missing http status code: {}", line))?;
+        .ok_or_else(|| anyhow!("missing HTTP proxy status code"))?;
     if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(anyhow!("invalid http status code: {}", code));
+        return Err(anyhow!("invalid HTTP proxy status code"));
     }
     code.parse::<u16>()
         .with_context(|| format!("invalid http status code: {}", code))
 }
 
-pub(crate) fn parse_http_connect_head(head: &[u8]) -> Result<u16> {
+pub(crate) fn parse_http_connect_head(head: &[u8]) -> Result<StatusCode> {
     if find_http_head_end(head).is_none() {
         return Err(anyhow!("incomplete http proxy response head"));
     }
-    let status = parse_http_status(head)?;
-    if !(200..300).contains(&status) {
-        return Err(anyhow!("http proxy CONNECT rejected with status {}", status));
-    }
-    Ok(status)
+    StatusCode::from_u16(parse_http_status(head)?).context("invalid HTTP proxy status code")
 }
 
-/// Read the response head one byte at a time. A chunked read could swallow the
-/// first tunneled bytes in the same TCP segment and silently lose them; there
-/// is no buffered reader to give those bytes back here.
-async fn read_http_head(stream: &mut TcpStream, timeout: Duration) -> Result<Vec<u8>> {
-    let mut head = Vec::with_capacity(512);
-    let mut byte = [0u8; 1];
-    let read = async {
-        loop {
-            if head.len() >= MAX_HTTP_HEAD_BYTES {
-                return Err(anyhow!("http proxy response head too large"));
-            }
-            let n = stream.read(&mut byte).await.context("read http proxy response")?;
-            if n == 0 {
-                return Err(anyhow!("http proxy closed before response head"));
-            }
-            head.push(byte[0]);
+fn ensure_connect_success(status: StatusCode) -> Result<()> {
+    if status == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        anyhow::bail!(BackendFailure("upstream proxy authentication rejected (HTTP 407)"));
+    }
+    if !status.is_success() {
+        anyhow::bail!("HTTP proxy CONNECT rejected with status {status}");
+    }
+    Ok(())
+}
+
+/// Leave the BufReader in the tunnel so a response and the first payload in
+/// the same TCP segment or TLS record are both delivered to the caller.
+async fn exchange_http_connect<S: ProxyIo>(stream: S, request: &[u8], timeout: Duration) -> Result<BufReader<S>> {
+    let mut stream = BufReader::new(stream);
+    let exchange = async {
+        stream.write_all(request).await.context("write HTTP CONNECT request")?;
+        stream.flush().await.context("flush HTTP CONNECT request")?;
+        let mut head = Vec::with_capacity(512);
+        for _ in 0..MAX_HTTP_HEAD_BYTES {
+            head.push(stream.read_u8().await.context("read HTTP proxy response")?);
             if head.ends_with(b"\r\n\r\n") {
-                return Ok(head);
+                let status = parse_http_connect_head(&head).context(BackendFailure("invalid HTTP proxy response"))?;
+                if status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS {
+                    head.clear();
+                    continue;
+                }
+                return ensure_connect_success(status);
             }
         }
+        Err(anyhow!(BackendFailure("HTTP proxy response headers too large")))
     };
-    tokio::time::timeout(handshake_timeout(timeout), read)
+    tokio::time::timeout(handshake_timeout(timeout), exchange)
         .await
-        .context("http proxy response head timeout")?
+        .context("HTTP CONNECT handshake timeout")??;
+    Ok(stream)
 }
 
 async fn connect_http_connect(
@@ -530,75 +638,49 @@ async fn connect_http_connect(
     target: TargetAddr,
     cfg: &UpstreamConfig,
     timeout: Duration,
-) -> Result<TcpStream> {
-    let authority = target_authority(&target);
+) -> Result<UpstreamStream> {
+    let authority = target_authority(&target)?;
     let request = build_http_connect_request(&authority, cfg)?;
-    let mut stream = connect_tcp(backend, timeout).await?;
-    tokio::time::timeout(handshake_timeout(timeout), stream.write_all(&request))
-        .await
-        .context("http CONNECT write timeout")?
-        .context("http CONNECT write failed")?;
-    let head = read_http_head(&mut stream, timeout).await?;
-    // Content-Length / Transfer-Encoding are intentionally ignored: after the
-    // head this is a raw tunnel and any remaining bytes are relayed verbatim.
-    parse_http_connect_head(&head).context("http CONNECT failed")?;
-    Ok(stream)
+    let stream = open_http_transport(backend, cfg, b"http/1.1", timeout).await?;
+    let stream = exchange_http_connect(stream, &request, timeout).await?;
+    Ok(UpstreamStream::Http(Box::new(stream)))
 }
 
 // ---------------------------------------------------------------------------
 // HTTP/2 CONNECT (h2c or h2 over TLS)
 // ---------------------------------------------------------------------------
 
-fn build_h2_connect_request(authority: &str, cfg: &UpstreamConfig) -> Result<http::Request<()>> {
-    let uri: http::Uri = authority
-        .parse()
-        .with_context(|| format!("invalid HTTP/2 CONNECT authority: {}", authority))?;
+fn build_multiplexed_connect_request(
+    target: &TargetAddr,
+    cfg: &UpstreamConfig,
+    version: Version,
+) -> Result<http::Request<()>> {
+    let uri = http::Uri::builder()
+        .authority(target_authority(target)?)
+        .build()
+        .context("build HTTP CONNECT URI")?;
     let mut builder = http::Request::builder()
         .method(http::Method::CONNECT)
         .uri(uri)
-        .version(http::Version::HTTP_2);
+        .version(version);
     if let Some(auth) = basic_auth_value(cfg)? {
-        builder = builder.header("proxy-authorization", auth);
+        let mut auth = http::HeaderValue::from_str(&auth).context("build proxy authorization header")?;
+        auth.set_sensitive(true);
+        builder = builder.header(http::header::PROXY_AUTHORIZATION, auth);
     }
-    builder.body(()).context("build HTTP/2 CONNECT request")
-}
-
-async fn open_h2<S>(
-    stream: S,
-    timeout: Duration,
-) -> Result<(h2::client::SendRequest<bytes::Bytes>, JoinHandle<()>)>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    let (client, connection) = tokio::time::timeout(timeout, h2::client::handshake(stream))
-        .await
-        .context("h2 handshake timeout")?
-        .context("h2 handshake failed")?;
-    let driver = tokio::spawn(async move {
-        let _ = connection.await;
-    });
-    Ok((client, driver))
+    builder.body(()).context("build HTTP CONNECT request")
 }
 
 async fn h2_handshake(
     backend: SocketAddr,
     cfg: &UpstreamConfig,
     timeout: Duration,
-) -> Result<(h2::client::SendRequest<bytes::Bytes>, JoinHandle<()>)> {
-    let tcp = connect_tcp(backend, timeout).await?;
-    if h2_uses_tls(cfg) {
-        let name = tls_server_name(cfg, backend)?;
-        let server_name = rustls::pki_types::ServerName::try_from(name.clone())
-            .map_err(|_| anyhow!("invalid TLS server name: {}", name))?;
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(rustls_client_config(b"h2")?));
-        let tls = tokio::time::timeout(timeout, connector.connect(server_name, tcp))
-            .await
-            .context("h2 TLS handshake timeout")?
-            .context("h2 TLS handshake failed")?;
-        open_h2(tls, timeout).await
-    } else {
-        open_h2(tcp, timeout).await
-    }
+) -> Result<(h2::client::SendRequest<Bytes>, h2::client::Connection<UpstreamStream>)> {
+    let stream = open_http_transport(backend, cfg, b"h2", timeout).await?;
+    tokio::time::timeout(timeout, h2::client::handshake(stream))
+        .await
+        .context(BackendFailure("HTTP/2 handshake timeout"))?
+        .context(BackendFailure("HTTP/2 handshake failed"))
 }
 
 async fn connect_h2(
@@ -607,73 +689,104 @@ async fn connect_h2(
     cfg: &UpstreamConfig,
     timeout: Duration,
 ) -> Result<UpstreamStream> {
-    let (mut client, driver) = h2_handshake(backend, cfg, timeout).await?;
-    let request = build_h2_connect_request(&target_authority(&target), cfg)?;
-    let (response, send) = client
-        .send_request(request, false)
-        .context("send HTTP/2 CONNECT request")?;
-    let response = tokio::time::timeout(timeout, response)
-        .await
-        .context("h2 CONNECT response timeout")?
-        .context("h2 CONNECT failed")?;
-    if !response.status().is_success() {
-        return Err(anyhow!(
-            "http/2 proxy CONNECT rejected with status {}",
-            response.status()
-        ));
+    let request = build_multiplexed_connect_request(&target, cfg, Version::HTTP_2)?;
+    let (client, connection) = h2_handshake(backend, cfg, timeout).await?;
+    exchange_h2_connect(client, connection, request, timeout).await
+}
+
+async fn exchange_h2_connect<S: ProxyIo + 'static>(
+    client: h2::client::SendRequest<Bytes>,
+    connection: h2::client::Connection<S>,
+    request: http::Request<()>,
+    timeout: Duration,
+) -> Result<UpstreamStream> {
+    // h2 closes its driver after every request/stream handle has been dropped.
+    tokio::spawn(connection);
+    let (response, send) = tokio::time::timeout(timeout, async {
+        let mut client = client.ready().await.context(BackendFailure("HTTP/2 proxy not ready"))?;
+        let (response, send) = client.send_request(request, false).context("send HTTP/2 CONNECT request")?;
+        let response = response.await.map_err(|err| {
+            if err.is_go_away() && err.reason() != Some(h2::Reason::NO_ERROR) {
+                anyhow!(err).context(BackendFailure("HTTP/2 proxy connection error"))
+            } else {
+                anyhow!(err).context("HTTP/2 CONNECT response failed")
+            }
+        })?;
+        Ok::<_, anyhow::Error>((response, send))
+    })
+    .await
+    .context("HTTP/2 CONNECT response timeout")??;
+    ensure_connect_success(response.status())?;
+    Ok(UpstreamStream::Http(Box::new(H2Tunnel {
+        send,
+        recv: response.into_body(),
+        pending: Bytes::new(),
+        send_closed: false,
+    })))
+}
+
+struct H2Tunnel {
+    send: h2::SendStream<Bytes>,
+    recv: h2::RecvStream,
+    pending: Bytes,
+    send_closed: bool,
+}
+
+impl AsyncRead for H2Tunnel {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut TaskContext<'_>, dst: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        if dst.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
+        while this.pending.is_empty() {
+            match ready!(this.recv.poll_data(cx)) {
+                Some(data) => this.pending = data.map_err(io::Error::other)?,
+                None => return Poll::Ready(Ok(())),
+            }
+        }
+        let n = dst.remaining().min(this.pending.len());
+        // Return window credit for bytes actually consumed, not whole frames.
+        this.recv.flow_control().release_capacity(n).map_err(io::Error::other)?;
+        dst.put_slice(&this.pending.split_to(n));
+        Poll::Ready(Ok(()))
     }
-    let body = response.into_body();
-    let _driver = driver;
+}
 
-    let (client_io, proxy_io) = tokio::io::duplex(TUNNEL_BUFFER_BYTES);
-    // The proxy-side endpoint is used by two tasks at once: one reads the
-    // caller's bytes, the other writes the proxy's bytes. Split it so neither
-    // task needs a mutable borrow of the endpoint returned to the caller.
-    let (mut proxy_read, mut proxy_write) = tokio::io::split(proxy_io);
-
-    // Local reader -> HTTP/2 request stream. `client` is kept alive here so the
-    // connection driver does not tear down the H2 connection mid-tunnel.
-    tokio::spawn(async move {
-        let _client = client;
-        let mut send = send;
-        let mut buf = vec![0u8; TUNNEL_BUFFER_BYTES];
-        loop {
-            match proxy_read.read(&mut buf).await {
-                Ok(0) | Err(_) => {
-                    let _ = send.send_data(bytes::Bytes::new(), true);
-                    break;
-                }
-                Ok(n) => {
-                    let chunk = bytes::Bytes::copy_from_slice(&buf[..n]);
-                    if send.send_data(chunk, false).is_err() {
-                        break;
-                    }
-                }
-            }
+impl AsyncWrite for H2Tunnel {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut TaskContext<'_>, src: &[u8]) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        if src.is_empty() {
+            return Poll::Ready(Ok(0));
         }
-    });
-
-    // HTTP/2 response stream -> proxy-side writer. Wrapping the body with
-    // `unfold` keeps this independent of h2's optional `stream` Cargo feature;
-    // Box::pin makes the resulting stream Unpin for `StreamExt::next`.
-    tokio::spawn(async move {
-        let mut chunks = Box::pin(futures::stream::unfold(body, |mut body| async move {
-            body.data().await.map(|item| (item, body))
-        }));
-        while let Some(chunk) = chunks.next().await {
-            match chunk {
-                Ok(data) => {
-                    if proxy_write.write_all(&data).await.is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
+        if this.send_closed {
+            return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
-        let _ = proxy_write.shutdown().await;
-    });
+        let requested = src.len().min(TUNNEL_BUFFER_BYTES);
+        this.send.reserve_capacity(requested);
+        let mut capacity = this.send.capacity();
+        while capacity == 0 {
+            capacity = match ready!(this.send.poll_capacity(cx)) {
+                Some(result) => result.map_err(io::Error::other)?,
+                None => return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
+            };
+        }
+        let n = capacity.min(requested);
+        this.send.send_data(Bytes::copy_from_slice(&src[..n]), false).map_err(io::Error::other)?;
+        Poll::Ready(Ok(n))
+    }
 
-    Ok(UpstreamStream::Tunneled(client_io))
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        // Writes pass directly to the h2 driver; there is no local write buffer.
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        if !self.send_closed {
+            self.send.send_data(Bytes::new(), true).map_err(io::Error::other)?;
+            self.send_closed = true;
+        }
+        Poll::Ready(Ok(()))
+    }
 }
 
 async fn probe_h2(
@@ -681,77 +794,82 @@ async fn probe_h2(
     cfg: &UpstreamConfig,
     timeout: Duration,
 ) -> Result<()> {
-    let (_client, driver) = h2_handshake(backend, cfg, timeout).await?;
-    // No request is sent: the handshake itself proves the backend speaks H2
-    // (and TLS, when configured). Drop the driver instead of leaking it.
-    driver.abort();
-    Ok(())
+    let (_client, mut connection) = h2_handshake(backend, cfg, timeout).await?;
+    let mut pings = connection.ping_pong().context("HTTP/2 PING unavailable")?;
+    // h2::client::handshake can finish after writing the client preface alone.
+    // Drive the connection until the peer actually replies, without a target.
+    tokio::time::timeout(timeout, async {
+        tokio::select! {
+            pong = pings.ping(h2::Ping::opaque()) => pong.map(|_| ()).context("HTTP/2 PING failed"),
+            closed = &mut connection => {
+                closed.context("HTTP/2 connection closed during probe")?;
+                Err(anyhow!("HTTP/2 connection closed before PING ACK"))
+            }
+        }
+    }).await.context("HTTP/2 PING timeout")?
 }
 
 // ---------------------------------------------------------------------------
 // HTTP/3 CONNECT (QUIC)
 // ---------------------------------------------------------------------------
 
-fn build_h3_connect_request(authority: &str, cfg: &UpstreamConfig) -> Result<http::Request<()>> {
-    let uri: http::Uri = format!("https://{}", authority)
-        .parse()
-        .with_context(|| format!("invalid HTTP/3 CONNECT authority: {}", authority))?;
-    let mut builder = http::Request::builder()
-        .method(http::Method::CONNECT)
-        .uri(uri)
-        .version(http::Version::HTTP_3);
-    if let Some(auth) = basic_auth_value(cfg)? {
-        builder = builder.header("proxy-authorization", auth);
-    }
-    builder.body(()).context("build HTTP/3 CONNECT request")
+struct H3Session {
+    endpoint: quinn::Endpoint,
+    driver: h3::client::Connection<h3_quinn::Connection, Bytes>,
+    sender: h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
 }
 
-/// H3 client handshake. The QUIC endpoint lives inside the driver task so it
-/// stays alive for the whole connection and is released when the driver ends.
-#[allow(clippy::type_complexity)]
-async fn h3_handshake(
+async fn open_h3(
     backend: SocketAddr,
-    cfg: &UpstreamConfig,
+    name: &str,
+    config: rustls::ClientConfig,
     timeout: Duration,
-) -> Result<(
-    h3::client::SendRequest<h3_quinn::OpenStreams, bytes::Bytes>,
-    JoinHandle<()>,
-)> {
-    let name = tls_server_name(cfg, backend)?;
-    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(rustls_client_config(b"h3")?)
+) -> Result<H3Session> {
+    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(config)
         .map_err(|err| anyhow!("QUIC TLS config failed: {}", err))?;
     let mut client_config = quinn::ClientConfig::new(Arc::new(crypto));
     let mut transport = quinn::TransportConfig::default();
     transport.max_idle_timeout(Some(
-        quinn::VarInt::from_u64(30_000)
-            .map_err(|_| anyhow!("invalid QUIC idle timeout"))?
-            .into(),
+        quinn::VarInt::from_u32(30_000).into(),
     ));
     client_config.transport_config(Arc::new(transport));
 
-    let bind: SocketAddr = if backend.is_ipv4() {
-        "0.0.0.0:0".parse().context("parse QUIC bind address")?
+    let bind_ip = if backend.is_ipv4() {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
     } else {
-        "[::]:0".parse().context("parse QUIC bind address")?
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED)
     };
-    let mut endpoint = quinn::Endpoint::client(bind).context("create QUIC endpoint")?;
+    let mut endpoint = quinn::Endpoint::client(SocketAddr::new(bind_ip, 0)).context("create QUIC endpoint")?;
     endpoint.set_default_client_config(client_config);
 
-    let connecting = endpoint.connect(backend, &name).context("QUIC connect")?;
+    let connecting = endpoint.connect(backend, name).context(BackendFailure("QUIC connect failed"))?;
     let connection = tokio::time::timeout(timeout, connecting)
         .await
-        .context("QUIC connect timeout")?
-        .context("QUIC connect failed")?;
+        .context(BackendFailure("QUIC connect timeout"))?
+        .context(BackendFailure("QUIC connect failed"))?;
     let quic = h3_quinn::Connection::new(connection);
-    let (mut driver, sender) = tokio::time::timeout(timeout, h3::client::new(quic))
+    let mut builder = h3::client::builder();
+    builder.max_field_section_size(MAX_HTTP_HEAD_BYTES as u64);
+    let (mut driver, sender) = tokio::time::timeout(timeout, builder.build(quic))
         .await
-        .context("h3 handshake timeout")?
-        .context("h3 handshake failed")?;
-    let driver_task = tokio::spawn(async move {
-        let _endpoint = endpoint;
-        let _ = future::poll_fn(|cx| driver.poll_close(cx)).await;
-    });
-    Ok((sender, driver_task))
+        .context(BackendFailure("HTTP/3 handshake timeout"))?
+        .context(BackendFailure("HTTP/3 handshake failed"))?;
+    // h3's builder writes local SETTINGS, but does not await the peer. The
+    // pinned h3's ConnectionState borrows settings only after receiving them.
+    tokio::time::timeout(timeout, poll_fn(|cx| {
+        if let Poll::Ready(error) = driver.poll_close(cx) {
+            return Poll::Ready(Err(error));
+        }
+        if matches!(driver.settings(), Cow::Borrowed(_)) {
+            Poll::Ready(Ok(()))
+        } else {
+            Poll::Pending
+        }
+    }))
+    .await
+    .context(BackendFailure("HTTP/3 peer SETTINGS timeout"))?
+    .context(BackendFailure("HTTP/3 peer SETTINGS failed"))?;
+    Ok(H3Session { endpoint, driver, sender })
 }
 
 async fn connect_h3(
@@ -760,70 +878,78 @@ async fn connect_h3(
     cfg: &UpstreamConfig,
     timeout: Duration,
 ) -> Result<UpstreamStream> {
-    let (mut sender, driver) = h3_handshake(backend, cfg, timeout).await?;
-    let request = build_h3_connect_request(&target_authority(&target), cfg)?;
-    let mut stream = tokio::time::timeout(timeout, sender.send_request(request))
-        .await
-        .context("h3 CONNECT request timeout")?
-        .context("h3 CONNECT request failed")?;
-    // Do not finish the request here: for a classic CONNECT tunnel the same
-    // stream carries user data in both directions after the response headers.
-    // The bridge task finishes it when the local side reaches EOF.
-    let response = tokio::time::timeout(timeout, stream.recv_response())
-        .await
-        .context("h3 CONNECT response timeout")?
-        .context("h3 CONNECT response failed")?;
-    if !response.status().is_success() {
-        return Err(anyhow!(
-            "http/3 proxy CONNECT rejected with status {}",
-            response.status()
-        ));
-    }
+    let request = build_multiplexed_connect_request(&target, cfg, Version::HTTP_3)?;
+    let session = open_h3(backend, &tls_server_name(cfg, backend), rustls_client_config(b"h3")?, timeout).await?;
+    exchange_h3_connect(session, request, timeout).await
+}
+
+async fn exchange_h3_connect(
+    session: H3Session,
+    request: http::Request<()>,
+    timeout: Duration,
+) -> Result<UpstreamStream> {
+    let H3Session { endpoint, mut driver, mut sender } = session;
+    let exchange = async {
+        let mut stream = sender.send_request(request).await.context("send HTTP/3 CONNECT request")?;
+        loop {
+            let response = stream.recv_response().await.context("receive HTTP/3 CONNECT response")?;
+            if !response.status().is_informational() {
+                ensure_connect_success(response.status())?;
+                return Ok(stream);
+            }
+        }
+    };
+    let stream = tokio::time::timeout(timeout, async {
+        tokio::select! {
+            result = exchange => result,
+            error = driver.wait_idle() => Err(anyhow!(error).context("HTTP/3 connection closed during CONNECT")),
+        }
+    }).await.context("HTTP/3 CONNECT response timeout")??;
 
     let (mut send, mut recv) = stream.split();
     let (client_io, proxy_io) = tokio::io::duplex(TUNNEL_BUFFER_BYTES);
-    // One task reads caller bytes, another writes proxy bytes: split the
-    // proxy-side endpoint so `client_io` can be returned to the caller.
     let (mut proxy_read, mut proxy_write) = tokio::io::split(proxy_io);
+    let (finished, send_finished) = oneshot::channel();
 
-    // Keep the H3 sender and driver handle alive for the tunnel's lifetime.
-    // Dropping `sender` closes the H3 connection, which ends the driver task
-    // and releases the QUIC endpoint held there.
-    tokio::spawn(async move {
-        let _keepalive = (sender, driver);
-        let mut buf = vec![0u8; TUNNEL_BUFFER_BYTES];
-        loop {
-            match proxy_read.read(&mut buf).await {
-                Ok(0) | Err(_) => {
-                    let _ = send.finish().await;
-                    break;
+    let relay = tokio::spawn(async move {
+        // Dropping the last SendRequest closes H3. Keep it and the endpoint
+        // alive for both halves, not just until the upload sends FIN.
+        let _keepalive = (endpoint, sender);
+        let upload = async move {
+            let mut buf = vec![0u8; TUNNEL_BUFFER_BYTES];
+            loop {
+                let n = proxy_read.read(&mut buf).await?;
+                if n == 0 {
+                    send.finish().await.context("finish HTTP/3 request stream")?;
+                    let _ = finished.send(());
+                    return Ok::<(), anyhow::Error>(());
                 }
-                Ok(n) => {
-                    let chunk = bytes::Bytes::copy_from_slice(&buf[..n]);
-                    if send.send_data(chunk).await.is_err() {
-                        break;
+                send.send_data(Bytes::copy_from_slice(&buf[..n])).await.context("send HTTP/3 tunnel data")?;
+            }
+        };
+        let download = async {
+            while let Some(mut chunk) = recv.recv_data().await.context("receive HTTP/3 tunnel data")? {
+                while chunk.has_remaining() {
+                    let n = proxy_write.write(chunk.chunk()).await?;
+                    if n == 0 {
+                        return Err(io::Error::from(io::ErrorKind::WriteZero).into());
                     }
+                    chunk.advance(n);
                 }
             }
+            proxy_write.shutdown().await?;
+            Ok(())
+        };
+        let result = tokio::select! {
+            result = async { tokio::try_join!(upload, download) } => result,
+            error = driver.wait_idle() => Err(anyhow!(error)),
+        };
+        if let Err(error) = result {
+            tracing::debug!("HTTP/3 tunnel closed: {error:#}");
         }
     });
 
-    tokio::spawn(async move {
-        loop {
-            match recv.recv_data().await {
-                Ok(Some(mut chunk)) => {
-                    let data = chunk.copy_to_bytes(chunk.remaining());
-                    if proxy_write.write_all(&data).await.is_err() {
-                        break;
-                    }
-                }
-                Ok(None) | Err(_) => break,
-            }
-        }
-        let _ = proxy_write.shutdown().await;
-    });
-
-    Ok(UpstreamStream::Tunneled(client_io))
+    Ok(UpstreamStream::Quic { stream: client_io, relay, send_finished: Some(send_finished) })
 }
 
 async fn probe_h3(
@@ -831,15 +957,16 @@ async fn probe_h3(
     cfg: &UpstreamConfig,
     timeout: Duration,
 ) -> Result<()> {
-    let (_sender, driver) = h3_handshake(backend, cfg, timeout).await?;
-    // No request is issued: a completed QUIC + H3 handshake is enough.
-    driver.abort();
+    open_h3(backend, &tls_server_name(cfg, backend), rustls_client_config(b"h3")?, timeout).await?;
     Ok(())
 }
 
 // ---------------------------------------------------------------------------
-// Tests (no network required)
+// Parser and loopback regression tests
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod loopback_tests;
 
 #[cfg(test)]
 mod tests {
@@ -947,7 +1074,7 @@ mod tests {
             password: Some("s3cret".to_owned()),
             ..UpstreamConfig::default()
         };
-        let request = build_http_connect_request("example.com:443", &cfg).unwrap();
+        let request = build_http_connect_request(&"example.com:443".parse().unwrap(), &cfg).unwrap();
         let text = String::from_utf8(request).unwrap();
         // "alice:s3cret" base64 is "YWxpY2U6czNjcmV0".
         assert!(text.starts_with("CONNECT example.com:443 HTTP/1.1\r\n"));
@@ -956,7 +1083,7 @@ mod tests {
         assert!(text.contains("Proxy-Authorization: Basic YWxpY2U6czNjcmV0\r\n"));
         assert!(text.ends_with("\r\n\r\n"));
 
-        let anonymous = build_http_connect_request("127.0.0.1:80", &UpstreamConfig::default()).unwrap();
+        let anonymous = build_http_connect_request(&"127.0.0.1:80".parse().unwrap(), &UpstreamConfig::default()).unwrap();
         let anonymous = String::from_utf8(anonymous).unwrap();
         assert!(!anonymous.contains("Proxy-Authorization"));
     }
@@ -966,10 +1093,12 @@ mod tests {
         let head = b"HTTP/1.1 200 Connection established\r\nProxy-Agent: test\r\n\r\n";
         assert_eq!(find_http_head_end(head), Some(head.len()));
         assert_eq!(parse_http_status(head).unwrap(), 200);
-        assert_eq!(parse_http_connect_head(head).unwrap(), 200);
+        assert_eq!(parse_http_connect_head(head).unwrap(), StatusCode::OK);
 
         let rejected = b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n";
-        assert!(parse_http_connect_head(rejected).is_err());
+        let failure = ensure_connect_success(parse_http_connect_head(rejected).unwrap()).unwrap_err();
+        assert!(failure.is::<BackendFailure>());
+        assert!(!ensure_connect_success(StatusCode::BAD_GATEWAY).unwrap_err().is::<BackendFailure>());
         assert!(parse_http_connect_head(b"HTTP/1.1 200 OK\r\n").is_err());
         assert!(parse_http_status(b"garbage").is_err());
         assert!(parse_http_status(b"HTTP/1.1 20 OK\r\n\r\n").is_err());
@@ -982,15 +1111,27 @@ mod tests {
             password: None,
             ..UpstreamConfig::default()
         };
-        let h2 = build_h2_connect_request("[::1]:443", &cfg).unwrap();
+        let h2 = build_multiplexed_connect_request(&TargetAddr::Ip("[::1]:443".parse().unwrap()), &cfg, Version::HTTP_2).unwrap();
         assert_eq!(h2.method(), http::Method::CONNECT);
         assert_eq!(h2.version(), http::Version::HTTP_2);
         assert_eq!(h2.uri().authority().unwrap().as_str(), "[::1]:443");
         assert!(h2.headers().contains_key("proxy-authorization"));
 
-        let h3 = build_h3_connect_request("example.com:443", &cfg).unwrap();
+        let h3 = build_multiplexed_connect_request(&TargetAddr::Domain("example.com".to_owned(), 443), &cfg, Version::HTTP_3).unwrap();
         assert_eq!(h3.method(), http::Method::CONNECT);
         assert_eq!(h3.version(), http::Version::HTTP_3);
         assert_eq!(h3.uri().authority().unwrap().as_str(), "example.com:443");
+        assert!(h3.uri().scheme().is_none());
+        assert!(h3.uri().path_and_query().is_none());
+    }
+
+    #[test]
+    fn connect_authority_requires_a_bare_host_and_port() {
+        for host in ["", "bad host.test", "host.test:80", "host.test/abc", "host.test@other.test", "a\nb.test"] {
+            assert!(target_authority(&TargetAddr::Domain(host.to_owned(), 443)).is_err());
+        }
+        assert!(target_authority(&TargetAddr::Domain("host.test".to_owned(), 0)).is_err());
+        assert_eq!(target_authority(&TargetAddr::Domain("::1".to_owned(), 443)).unwrap().as_str(), "[::1]:443");
+        assert_eq!(target_authority(&TargetAddr::Domain("host.test.".to_owned(), 80)).unwrap().as_str(), "host.test.:80");
     }
 }

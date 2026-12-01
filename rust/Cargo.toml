@@ -8,6 +8,12 @@ members = [
 ]
 resolver = "2"
 
+[patch.crates-io]
+# h3 0.0.8 from crates.io sends :scheme and :path on ordinary CONNECT.
+# Keep h3-quinn on the same h3 API and pin upstream's fix (hyperium/h3#322)
+# until it is published in a release.
+h3 = { git = "https://github.com/hyperium/h3.git", rev = "e07e69412876f7e26f026bd75a48b2704d8c8283" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

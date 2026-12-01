@@ -143,10 +143,7 @@ async fn refresh_direct_internet_once_unlocked(state: crate::AppState, timeout: 
 }
 
 fn global_backend_auth(args: &Args) -> Option<(String, String)> {
-    match (args.socks_user.clone(), args.socks_pass.clone()) {
-        (Some(u), Some(p)) => Some((u, p)),
-        _ => None,
-    }
+    args.backend_auth()
 }
 
 pub fn health_timeout(state: &crate::AppState) -> Duration {
@@ -244,11 +241,13 @@ async fn refresh_backend_index_once(
     // TCP streams and must never be advertised as UDP-capable backends.
     let udp_probe_supported = udp_routing_enabled
         && state.wrapped_socks_addr.is_none()
-        && cfg.protocol == crate::upstream::ProxyProtocol::Socks5;
+        && cfg.protocol.supports_udp();
     let udp_ping_ms = if udp_probe_supported && socks_ping_ms.is_some() {
         crate::socks5::check_udp_associate(backend, auth.clone(), timeout.min(Duration::from_secs(3))).await
     } else { None };
-    let udp_err = if udp_routing_enabled && state.wrapped_socks_addr.is_some() {
+    let udp_err = if udp_routing_enabled && !cfg.protocol.supports_udp() {
+        Some("upstream proxy protocol supports only TCP".to_string())
+    } else if udp_routing_enabled && state.wrapped_socks_addr.is_some() {
         Some("UDP ASSOCIATE through wrapped SOCKS is unsupported; UDP will use direct fallback".to_string())
     } else if udp_probe_supported && socks_ping_ms.is_some() && udp_ping_ms.is_none() {
         Some("SOCKS5 UDP data-plane probe failed or unsupported".to_string())
@@ -956,7 +955,11 @@ where
     };
     let hello = build_tls_client_hello(sni);
 
-    if tokio::time::timeout(probe_timeout, stream.write_all(&hello)).await.is_err() {
+    let send = async {
+        stream.write_all(&hello).await?;
+        stream.flush().await
+    };
+    if !matches!(tokio::time::timeout(probe_timeout, send).await, Ok(Ok(()))) {
         return false;
     }
 

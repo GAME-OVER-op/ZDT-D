@@ -1130,7 +1130,7 @@ APatch：10700+</string>
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">TLS 服务器名称</string>
-    <string name="myproxy_tls_name_hint">HTTPS、HTTP/2 和 HTTP/3 的可选 SNI / HTTP authority。留空则从主机地址推断。</string>
+    <string name="myproxy_tls_name_hint">代理证书中的主机名或 IP。留空时，HTTP/1.1 和 HTTP/2 不加密数据和凭据。HTTP/3 始终使用 TLS，留空时验证代理的 IP。</string>
 
     <string name="tab_opera_args">参数</string>
     <string name="opera_args_api_proxy_title">API 代理（-api-proxy）</string>

@@ -216,7 +216,7 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     <div class="brand">
       <h1>t2s</h1>
       <div class="muted" id="build_tag"></div>
-      <div class="badge" id="sock_status">SOCKS: …</div>
+      <div class="badge" id="sock_status">Proxies: …</div>
       <div class="badge" id="ws_status">WS: …</div>
     </div>
     <div class="row">
@@ -297,7 +297,7 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
         <input class="input" id="be_port" placeholder="port" type="number" style="width:110px;">
         <input class="input" id="be_user" placeholder="username (optional)" style="width:180px;">
         <input class="input" id="be_pass" placeholder="password (optional)" type="password" style="width:180px;">
-        <select class="input" id="be_protocol" style="width:120px;" title="Upstream protocol">
+        <select class="input" id="be_protocol" style="width:120px;" title="Upstream protocol configured for this instance" disabled>
           <option value="socks5">SOCKS5</option>
           <option value="socks4">SOCKS4</option>
           <option value="http">HTTP</option>
@@ -452,17 +452,16 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
   function setSockStatus(backends){
     const total = backends.length;
     const healthy = backends.filter(b=>b.healthy).length;
-    $('sock_status').textContent = `SOCKS: ${healthy}/${total} healthy`;
+    $('sock_status').textContent = `Proxies: ${healthy}/${total} healthy`;
   }
 
-  function setBackends(backends){
+  function setBackends(backends, protocol){
     const tbody = $('backend_list');
     tbody.innerHTML = '';
     const protoSelect = $('be_protocol');
-    if(protoSelect && !protoSelect.dataset.touched && backends.length){
-      const value = String(backends[0].protocol || 'socks5');
-      if([...protoSelect.options].some(o => o.value === value)) protoSelect.value = value;
-    }
+    protoSelect.value = protocol;
+    $('be_user').placeholder = protocol === 'socks4' ? 'User ID (optional)' : 'Username (optional)';
+    $('be_pass').disabled = protocol === 'socks4';
     let sum = 0;
     for(const b of backends){
       sum += Number(b.total_bytes||0);
@@ -565,7 +564,7 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     setPorts(s.ports || {});
     setDownloadLimit(s.download_limit_mbit);
     setSockStatus(s.backends || []);
-    setBackends(s.backends || []);
+    setBackends(s.backends || [], s.instance?.proxy_protocol || 'socks5');
     setConns(s.conns || []);
     updateSpeeds(s);
   }
@@ -590,9 +589,9 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     const host = $('be_host').value.trim();
     const port = Number($('be_port').value || 0);
     const username = $('be_user').value.trim();
-    const password = $('be_pass').value;
+    const password = $('be_pass').disabled ? '' : $('be_pass').value;
     if(!host || !port) return;
-    const body = {host, port, protocol: $('be_protocol').value};
+    const body = {host, port};
     if(username || password){
       body.username = username;
       body.password = password;
@@ -643,8 +642,6 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
   }
 
   $('btn_apply_dl').onclick = setDl;
-  const beProto = $('be_protocol');
-  if(beProto) beProto.onchange = () => { beProto.dataset.touched = '1'; };
   $('btn_add_be').onclick = addBackend;
   $('btn_rm_be').onclick = rmBackend;
   $('btn_refresh').onclick = fetchState;

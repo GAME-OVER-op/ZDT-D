@@ -1130,7 +1130,7 @@ ZDT-D को सही तरह इंस्टॉल करने के ल�
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">TLS सर्वर नाम</string>
-    <string name="myproxy_tls_name_hint">HTTPS, HTTP/2 और HTTP/3 के लिए वैकल्पिक SNI / HTTP authority। होस्ट से प्राप्त करने के लिए खाली छोड़ें।</string>
+    <string name="myproxy_tls_name_hint">प्रॉक्सी प्रमाणपत्र में होस्ट नाम या IP। खाली होने पर HTTP/1.1 और HTTP/2 डेटा और क्रेडेंशियल एन्क्रिप्ट नहीं करते। HTTP/3 हमेशा TLS का उपयोग करता है और खाली होने पर प्रॉक्सी का IP सत्यापित करता है।</string>
 
     <string name="tab_opera_args">आर्ग्युमेंट</string>
     <string name="opera_args_api_proxy_title">API प्रॉक्सी (-api-proxy)</string>

@@ -1,8 +1,8 @@
-# t2s — TCP to SOCKS5 helper/router
+# t2s — TCP/UDP proxy helper/router
 
 `t2s` is a Rust helper bundled with ZDT-D. It receives TCP connections from a
-local listener and forwards them through one or more upstream SOCKS5 backends, or
-optionally directly when policy allows it. Root deployments can use transparent
+local listener and forwards them through SOCKS5, SOCKS4(a) or HTTP CONNECT
+backends, or optionally directly when policy allows it. Root deployments can use transparent
 redirection; non-root deployments can use the authenticated SOCKS5 listener.
 
 In ZDT-D, `t2s` is the common bridge between UID-based `iptables` transparent
@@ -15,8 +15,8 @@ redirection and proxy engines that expose SOCKS5-compatible local ports.
 - listen on an internal TCP port;
 - optionally expose an external listener;
 - recover the original destination with Linux `SO_ORIGINAL_DST` in transparent mode;
-- forward TCP streams to SOCKS5 upstreams;
-- use multiple SOCKS5 backends;
+- forward TCP streams through SOCKS5, SOCKS4(a), or HTTP/1.1, HTTP/2 and HTTP/3 CONNECT;
+- use multiple backends speaking the same upstream protocol;
 - select backends by balance or priority policy;
 - monitor backend health;
 - fall back to direct connections when policy allows it;
@@ -162,30 +162,40 @@ Both target options must be used together. Supplying only one is an error.
 
 `t2s` can forward TCP through SOCKS5 (default), SOCKS4/4a, HTTP/1.1 CONNECT,
 HTTP/2 CONNECT and HTTP/3 CONNECT upstreams. Select the protocol with
-`--proxy-protocol socks5|socks4|http|h2|h3` and, for TLS-based HTTP/2 or
-HTTP/3 upstreams, `--proxy-tls-name`. Existing invocations that omit these flags keep the exact
-SOCKS5 behavior, including wrapped SOCKS5 and UDP ASSOCIATE.
+`--proxy-protocol socks5|socks4|http|h2|h3`. Existing invocations that omit it
+keep their SOCKS5 behavior, including wrapped SOCKS5 and UDP ASSOCIATE.
 
-Credentials are shared: `--socks-user`/`--socks-pass` become RFC1929 credentials
-for SOCKS5, a SOCKS4 user ID, or HTTP `Proxy-Authorization` Basic credentials.
-Set `--socks-user`/`--socks-pass` together. `socks4a` uses the domain form of
-SOCKS4 and cannot carry IPv6 targets. `h2` uses cleartext h2c unless
-`--proxy-tls-name` is set; `h3` always uses QUIC/TLS. Wrapped SOCKS5 is only
-supported for SOCKS5 upstreams.
+Use `--socks-user` and `--socks-pass` together for SOCKS5 authentication or
+HTTP Basic proxy authentication. SOCKS4 accepts an optional `--socks-user`
+as a user ID but no password. `socks4a` is an alias for `socks4`; domain
+targets use SOCKS4a and IPv6 targets are not supported. Wrapped SOCKS is
+available only with SOCKS5 upstreams.
 
-CONNECT-style protocols carry TCP streams only. UDP ASSOCIATE is a SOCKS5
-feature and is not advertised for SOCKS4, HTTP, HTTP/2 or HTTP/3 backends.
+`--proxy-tls-name <NAME>` enables TLS for `http` and `h2`. Without it, these
+protocols use cleartext (h2c for H2), including any Basic credentials. `h3`
+always uses QUIC/TLS. The name identifies the **proxy certificate**, not the
+CONNECT target. If passed an empty name explicitly, or when H3 has no name,
+t2s verifies the certificate against the proxy IP. In MyProxy, an empty field
+omits the flag. TLS uses public trust roots and does not fall back to plaintext.
 
-### SOCKS5 upstreams
+SOCKS4 and all three HTTP CONNECT protocols proxy only TCP. With a TCP-only
+upstream, intercepted UDP is dropped instead of falling back to a direct
+connection; explicitly configured direct UDP routes still apply. This is
+independent of the UDP used by QUIC to reach an H3 proxy. An explicit
+`direct` rule or the priority direct-only/direct-first marker can still
+select direct UDP. In MyProxy's TCP-only interception mode, UDP is not
+intercepted at all.
 
-- `--socks-host <HOST[,HOST...]>` — comma-separated SOCKS5 host list. Required
-  when `--socks-port` contains real SOCKS5 backend ports. It can be omitted only
+### Backend addresses
+
+- `--socks-host <HOST[,HOST...]>` — comma-separated backend host list. Required
+  when `--socks-port` contains real backend ports. It can be omitted only
   for priority direct-only mode (`--backend-mode priority --socks-port 0`).
-- `--socks-port <PORT[,PORT...]>` — required comma-separated SOCKS5 port list.
+- `--socks-port <PORT[,PORT...]>` — required comma-separated backend port list.
   In priority mode, a single `0` marker is also supported at the beginning or at
   the end of the list; see Priority mode below.
-- `--socks-user <USER>` — optional global SOCKS5 username.
-- `--socks-pass <PASS>` — optional global SOCKS5 password.
+- `--socks-user <USER>` — optional global backend username or SOCKS4 user ID.
+- `--socks-pass <PASS>` — optional global backend password (not for SOCKS4).
 
 Startup backends are built from all configured hosts and ports. For example:
 
@@ -546,4 +556,3 @@ The existing first-response/stall deadlines still terminate dead associations
 quickly. T2S also watches the SOCKS5 UDP ASSOCIATE TCP control connection; if
 the proxy closes it during an idle period the session is discarded immediately,
 so the longer local idle window does not preserve an already-dead relay.
-

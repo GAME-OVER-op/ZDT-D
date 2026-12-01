@@ -1130,7 +1130,7 @@ APatch: 10700+</string>
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">نام سرور TLS</string>
-    <string name="myproxy_tls_name_hint">SNI / HTTP authority اختیاری برای HTTPS، HTTP/2 و HTTP/3. برای استخراج از میزبان، خالی بگذارید.</string>
+    <string name="myproxy_tls_name_hint">نام میزبان یا IP در گواهی پراکسی. اگر خالی باشد، داده‌ها و اطلاعات ورود در HTTP/1.1 و HTTP/2 رمزنگاری نمی‌شوند. HTTP/3 همیشه از TLS استفاده می‌کند و در صورت خالی بودن، IP پراکسی را بررسی می‌کند.</string>
 
     <string name="tab_opera_args">آرگومان‌ها</string>
     <string name="opera_args_api_proxy_title">پروکسی API ‏(-api-proxy)</string>

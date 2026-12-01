@@ -1130,7 +1130,7 @@ Perlindungan tidak berfungsi dalam mode hotspot. Jika hotspot diaktifkan dan sin
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">Nama server TLS</string>
-    <string name="myproxy_tls_name_hint">SNI / HTTP authority opsional untuk HTTPS, HTTP/2 dan HTTP/3. Biarkan kosong untuk diturunkan dari host.</string>
+    <string name="myproxy_tls_name_hint">Nama host atau IP dalam sertifikat proxy. Jika kosong, HTTP/1.1 dan HTTP/2 tidak mengenkripsi data maupun kredensial. HTTP/3 selalu menggunakan TLS dan memverifikasi IP proxy jika kolom kosong.</string>
 
     <string name="tab_opera_args">Argumen</string>
     <string name="opera_args_api_proxy_title">Proxy API (-api-proxy)</string>

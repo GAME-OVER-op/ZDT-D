@@ -1130,7 +1130,7 @@ La protection ne fonctionne pas en mode point d’accès. Si le point d’accès
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">Nom du serveur TLS</string>
-    <string name="myproxy_tls_name_hint">SNI / autorité HTTP facultatif pour HTTPS, HTTP/2 et HTTP/3. Laissez vide pour le déduire de l'hôte.</string>
+    <string name="myproxy_tls_name_hint">Nom ou adresse IP dans le certificat du proxy. Si le champ est vide, HTTP/1.1 et HTTP/2 ne chiffrent pas les données ni les identifiants. HTTP/3 utilise toujours TLS et vérifie alors l’adresse IP du proxy.</string>
 
     <string name="tab_opera_args">Arguments</string>
     <string name="opera_args_api_proxy_title">Proxy API (-api-proxy)</string>

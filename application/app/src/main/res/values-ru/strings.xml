@@ -1134,7 +1134,10 @@ APatch: 10700+</string>
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">Имя сервера TLS</string>
-    <string name="myproxy_tls_name_hint">Необязательное имя SNI / HTTP authority для HTTPS, HTTP/2 и HTTP/3. Оставьте пустым, чтобы использовать хост.</string>
+    <string name="myproxy_tls_name_hint">Имя хоста или IP из сертификата прокси. Если поле пустое, HTTP/1.1 и HTTP/2 передают данные и пароль без шифрования. HTTP/3 всегда использует TLS и при пустом поле проверяет IP прокси.</string>
+    <string name="myproxy_socks4_user_id">Идентификатор SOCKS4 (необязательно)</string>
+    <string name="myproxy_wrapped_requires_socks5">Обёртка работает только с SOCKS5. Очистите поля обёртки, чтобы сохранить другой протокол прокси.</string>
+    <string name="myproxy_tcp_only_udp_hint">Прокси передаёт только TCP. В режиме TCP + UDP перехваченный UDP отбрасывается, если прямой маршрут не задан явно. В режиме TCP UDP не перехватывается.</string>
 
     <string name="tab_opera_args">Аргументы</string>
     <string name="opera_args_api_proxy_title">API Прокси (-api-proxy)</string>

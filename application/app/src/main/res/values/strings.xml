@@ -1136,7 +1136,10 @@ Protection does not work in hotspot mode. If hotspot is enabled and sing-box is 
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">TLS server name</string>
-    <string name="myproxy_tls_name_hint">Optional SNI / HTTP authority for HTTPS, HTTP/2 and HTTP/3 upstreams. Leave empty to derive it from the host.</string>
+    <string name="myproxy_tls_name_hint">Hostname or IP in the proxy certificate. Leaving this empty uses cleartext for HTTP/1.1 and HTTP/2, including credentials. HTTP/3 always uses TLS and checks the proxy IP when empty.</string>
+    <string name="myproxy_socks4_user_id">SOCKS4 user ID (optional)</string>
+    <string name="myproxy_wrapped_requires_socks5">Wrapped SOCKS works only with SOCKS5. Clear the wrapper fields to save a different upstream protocol.</string>
+    <string name="myproxy_tcp_only_udp_hint">This proxy carries only TCP. In TCP + UDP mode, captured UDP is dropped unless a direct route is explicitly configured. TCP mode does not capture UDP.</string>
 
     <string name="tab_opera_args">Args</string>
     <string name="opera_args_api_proxy_title">API Proxy (-api-proxy)</string>

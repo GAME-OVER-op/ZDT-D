@@ -1,4 +1,5 @@
 use crate::{stats, AppState};
+use crate::upstream::ProxyProtocol;
 use anyhow::{Context, Result};
 use axum::{
     extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Query, State},
@@ -28,7 +29,7 @@ struct BackendReq {
     username: Option<String>,
     #[serde(default)]
     password: Option<String>,
-    /// Legacy requests omit this and get SOCKS5.
+    /// Omitted requests inherit the running instance's upstream protocol.
     #[serde(default)]
     protocol: Option<String>,
 }
@@ -197,12 +198,23 @@ async fn api_download_limit(headers: HeaderMap, State(state): State<AppState>, J
 }
 
 
-fn normalize_backend_auth(req: &BackendReq) -> std::result::Result<Option<(String, String)>, String> {
+fn normalize_backend_auth(req: &BackendReq, protocol: ProxyProtocol) -> std::result::Result<Option<(String, String)>, String> {
     let username = req.username.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let password = req.password.clone().filter(|s| !s.is_empty());
+    if protocol == ProxyProtocol::Socks4 {
+        if password.is_some() || username.as_deref().is_some_and(|user| user.contains('\0')) {
+            return Err("SOCKS4 uses a user ID without NUL and does not support a password".to_owned());
+        }
+        return Ok(username.map(|user| (user, String::new())));
+    }
     match (username, password) {
         (None, None) => Ok(None),
-        (Some(u), Some(p)) => Ok(Some((u, p))),
+        (Some(u), Some(p)) => {
+            if protocol.supports_tls_name() {
+                crate::upstream::validate_basic_auth(&u, &p).map_err(|err| err.to_string())?;
+            }
+            Ok(Some((u, p)))
+        }
         _ => Err("username and password must be provided together".to_string()),
     }
 }
@@ -229,21 +241,20 @@ fn set_download_limit(state: &AppState, req: &DownloadLimitReq) -> f64 {
 }
 
 async fn backend_add_impl(state: &AppState, req: &BackendReq) -> Response {
-    let requested = req.protocol.as_deref().unwrap_or("socks5");
-    let configured = match crate::upstream::ProxyProtocol::parse(&state.args.proxy_protocol) {
+    let configured = match ProxyProtocol::parse(&state.args.proxy_protocol) {
+        Ok(protocol) => protocol,
+        Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e.to_string()})),
+    };
+    let requested = match ProxyProtocol::parse(req.protocol.as_deref().unwrap_or(configured.as_str())) {
         Ok(protocol) => protocol.as_str(),
         Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e.to_string()})),
     };
-    let requested = match crate::upstream::ProxyProtocol::parse(requested) {
-        Ok(protocol) => protocol.as_str(),
-        Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e.to_string()})),
-    };
-    if requested != configured {
+    if requested != configured.as_str() {
         return json_response(StatusCode::BAD_REQUEST, serde_json::json!({
-            "error": format!("runtime backend protocol {} does not match configured {}", requested, configured)
+            "error": format!("runtime backend protocol {} does not match configured {}", requested, configured.as_str())
         }));
     }
-    let auth = match normalize_backend_auth(req) {
+    let auth = match normalize_backend_auth(req, configured) {
         Ok(v) => v,
         Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e})),
     };
@@ -257,7 +268,7 @@ async fn backend_add_impl(state: &AppState, req: &BackendReq) -> Response {
             if b.snapshot().iter().any(|s| s.addr == sa.to_string()) {
                 return json_response(StatusCode::OK, serde_json::json!({"result":"ok","note":"already exists"}));
             }
-            b.add(sa, auth, configured);
+            b.add(sa, auth, configured.as_str());
             json_response(StatusCode::OK, serde_json::json!({"result":"ok"}))
         }
         Err(e) => json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e})),
@@ -272,6 +283,35 @@ async fn backend_remove_impl(state: &AppState, req: &BackendReq) -> Response {
             json_response(StatusCode::OK, serde_json::json!({"result":"ok","killed_connections":killed}))
         }
         Err(e) => json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e})),
+    }
+}
+
+#[cfg(test)]
+mod backend_tests {
+    use super::*;
+    use crate::test_support::TestState;
+
+    #[tokio::test]
+    async fn add_backend_inherits_protocol_and_accepts_socks4_user_id() -> Result<()> {
+        let fixture = TestState::new(&["--proxy-protocol", "socks4", "--backend-mode", "priority", "--socks-port", "0"], "[]").await?;
+        let state = &fixture.state;
+        assert_eq!(state.api.instance.proxy_protocol, "socks4");
+        assert!(state.backends.lock().snapshot().is_empty());
+        let mut req: BackendReq = serde_json::from_value(serde_json::json!({"host":"127.0.0.1","port":1080,"username":"operator"}))?;
+        req.protocol = Some("http".to_owned());
+        assert_eq!(backend_add_impl(state, &req).await.status(), StatusCode::BAD_REQUEST);
+        req.protocol = None;
+        req.password = Some("unexpected".to_owned());
+        assert_eq!(backend_add_impl(state, &req).await.status(), StatusCode::BAD_REQUEST);
+        req.password = None;
+        assert_eq!(backend_add_impl(state, &req).await.status(), StatusCode::OK);
+        let backends = state.backends.lock();
+        assert_eq!(backends.snapshot()[0].protocol, "socks4");
+        assert_eq!(
+            normalize_backend_auth(&req, ProxyProtocol::Socks4).unwrap(),
+            Some(("operator".to_owned(), String::new())),
+        );
+        Ok(())
     }
 }
 

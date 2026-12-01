@@ -1130,7 +1130,7 @@ ZDT-D を正しくインストールするには、metamodule が正常に動作
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">TLS サーバー名</string>
-    <string name="myproxy_tls_name_hint">HTTPS、HTTP/2、HTTP/3 用の省略可能な SNI / HTTP authority。空欄の場合はホスト名から推定します。</string>
+    <string name="myproxy_tls_name_hint">プロキシ証明書のホスト名または IP アドレス。空欄の場合、HTTP/1.1 と HTTP/2 のデータや認証情報は暗号化されません。HTTP/3 は常に TLS を使用し、空欄の場合はプロキシの IP アドレスを検証します。</string>
 
     <string name="tab_opera_args">引数</string>
     <string name="opera_args_api_proxy_title">APIプロキシ（-api-proxy）</string>

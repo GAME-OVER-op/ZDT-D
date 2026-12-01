@@ -1130,7 +1130,7 @@ Der Schutz funktioniert nicht im Hotspot-Modus. Wenn der Hotspot aktiviert und s
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">TLS-Servername</string>
-    <string name="myproxy_tls_name_hint">Optionaler SNI / HTTP-Authority für HTTPS, HTTP/2 und HTTP/3. Leer lassen, um ihn vom Host abzuleiten.</string>
+    <string name="myproxy_tls_name_hint">Hostname oder IP im Proxy-Zertifikat. Leer: HTTP/1.1 und HTTP/2 sind unverschlüsselt, auch die Zugangsdaten. HTTP/3 nutzt stets TLS und prüft bei leerem Feld die Proxy-IP.</string>
 
     <string name="tab_opera_args">Argumente</string>
     <string name="opera_args_api_proxy_title">API-Proxy (-api-proxy)</string>

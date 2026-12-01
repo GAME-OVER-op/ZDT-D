@@ -61,7 +61,7 @@ impl WrappedSocksConfig {
 pub struct ProxyConfig {
     #[serde(default)]
     pub host: String,
-    /// Upstream SOCKS5 port definition.
+    /// Upstream proxy port definition.
     ///
     /// Backward compatible formats accepted by the API/runtime:
     /// - number: 1080
@@ -72,7 +72,7 @@ pub struct ProxyConfig {
     /// Optional explicit multi-port list. If non-empty, it has priority over `port`.
     #[serde(default)]
     pub ports: Vec<u16>,
-    /// Backend selection mode for t2s upstream SOCKS5 servers.
+    /// Backend selection mode for t2s upstream proxy servers.
     ///
     /// - balance: old round-robin behaviour between alive backends.
     /// - priority: use priority groups, falling back to the next group and then direct.
@@ -101,7 +101,8 @@ pub struct ProxyConfig {
     /// http2/h2c -> h2, http3/quic -> h3.
     #[serde(default = "default_proxy_protocol")]
     pub proxy_protocol: String,
-    /// Optional TLS server name (SNI / HTTP authority) for h2/h3/http upstreams.
+    /// Proxy certificate name. A nonempty name enables TLS for HTTP/1.1 and H2;
+    /// H3 always uses TLS and defaults to verification against the proxy IP.
     #[serde(default)]
     pub tls_server_name: String,
     #[serde(default)]
@@ -142,13 +143,13 @@ fn default_proxy_protocol() -> String { "socks5".to_string() }
 
 /// Map legacy upstream protocol names to the canonical t2s values.
 /// Unknown values are returned lowercased so `validate_proxy_config` can reject them.
-fn normalize_proxy_protocol(raw: &str) -> String {
+pub(crate) fn normalize_proxy_protocol(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "" | "socks" | "socks5" => "socks5".to_string(),
         "socks4" | "socks4a" => "socks4".to_string(),
-        "http" | "http-connect" => "http".to_string(),
-        "h2" | "http2" | "h2c" => "h2".to_string(),
-        "h3" | "http3" | "quic" => "h3".to_string(),
+        "http" | "http1" | "connect" | "http-connect" | "http_connect" => "http".to_string(),
+        "h2" | "http2" | "h2c" | "http2_connect" => "h2".to_string(),
+        "h3" | "http3" | "quic" | "http3_connect" => "h3".to_string(),
         other => other.to_string(),
     }
 }
@@ -319,7 +320,7 @@ pub fn start_if_enabled() -> Result<()> {
     }
 
     let t2s_bin = find_module_binary("t2s")?;
-    crate::logging::user_info("myproxy: socks5 profiles");
+    crate::logging::user_info("myproxy: proxy profiles");
 
     for plan in &plans {
         truncate_file(&plan.t2s_log)?;
@@ -449,12 +450,24 @@ pub fn validate_proxy_config(proxy: &ProxyConfig) -> Result<()> {
     let real_ports: Vec<u16> = ports.iter().copied().filter(|p| *p != 0).collect();
     validate_backend_priority(proxy.backend_priority_trimmed(), backend_mode, &real_ports)?;
     if proxy.priority_speed_aware && (backend_mode != "priority" || direct_only) {
-        anyhow::bail!("priority_speed_aware can be used only when backend_mode is priority with SOCKS backends");
+        anyhow::bail!("priority_speed_aware can be used only when backend_mode is priority with proxy backends");
+    }
+    let protocol = normalize_proxy_protocol(&proxy.proxy_protocol);
+    let http = matches!(protocol.as_str(), "http" | "h2" | "h3");
+    if !http && !matches!(protocol.as_str(), "socks5" | "socks4") {
+        anyhow::bail!("invalid proxy_protocol: expected socks5, socks4, http, h2 or h3");
     }
     let user_empty = proxy.user.trim().is_empty();
     let pass_empty = proxy.pass.trim().is_empty();
-    if user_empty ^ pass_empty {
+    if protocol == "socks4" {
+        if !proxy.pass.is_empty() || proxy.user.contains('\0') {
+            anyhow::bail!("SOCKS4 uses a user ID without NUL and does not support a password");
+        }
+    } else if user_empty ^ pass_empty {
         anyhow::bail!("proxy user and pass must both be set or both be empty");
+    }
+    if http && (proxy.user.contains(':') || proxy.user.chars().chain(proxy.pass.chars()).any(char::is_control)) {
+        anyhow::bail!("invalid HTTP proxy Basic credentials");
     }
     let wh = proxy.wrapped_socks.host.trim();
     let wp = proxy.wrapped_socks.port;
@@ -466,15 +479,17 @@ pub fn validate_proxy_config(proxy: &ProxyConfig) -> Result<()> {
     if wu_empty ^ wpass_empty {
         anyhow::bail!("wrapped_socks user and pass must both be set or both be empty");
     }
-    match normalize_proxy_protocol(&proxy.proxy_protocol).as_str() {
-        "socks5" | "socks4" | "http" | "h2" | "h3" => {}
-        other => anyhow::bail!("invalid proxy_protocol: {other}; expected socks5, socks4, http, h2 or h3"),
+    if protocol != "socks5" && (!wh.is_empty() || wp != 0 || !wu_empty || !wpass_empty) {
+        anyhow::bail!("wrapped_socks requires proxy_protocol socks5");
     }
     let tls_name = proxy.tls_server_name.trim();
-    if !tls_name.is_empty()
-        && (tls_name.chars().any(char::is_whitespace) || tls_name.contains("://") || tls_name.contains('/'))
-    {
-        anyhow::bail!("invalid tls_server_name: {tls_name}; expected a bare hostname without scheme or path");
+    if !tls_name.is_empty() {
+        if !http {
+            anyhow::bail!("tls_server_name requires proxy_protocol http, h2 or h3");
+        }
+        if rustls_pki_types::ServerName::try_from(tls_name).is_err() {
+            anyhow::bail!("invalid tls_server_name: expected a bare hostname or IP address");
+        }
     }
     match proxy.proto_mode.trim().to_ascii_lowercase().as_str() {
         "tcp" | "tcp_udp" => {}
@@ -619,5 +634,37 @@ mod tests {
         let value = serde_json::to_value(&cfg).expect("config serializes");
         assert_eq!(value["proxy_protocol"], "http");
         assert_eq!(value["tls_server_name"], "proxy.example.com");
+    }
+
+    #[test]
+    fn wrapped_socks_requires_socks5_and_sock4_uses_only_a_user_id() {
+        let mut cfg = ProxyConfig::default();
+        cfg.wrapped_socks.host = "localhost".to_owned();
+        cfg.wrapped_socks.port = 1081;
+        validate_proxy_config(&cfg).unwrap();
+        for protocol in ["socks4", "http", "h2", "h3"] {
+            cfg.proxy_protocol = protocol.to_owned();
+            assert!(validate_proxy_config(&cfg).unwrap_err().to_string().contains("wrapped_socks"));
+        }
+        cfg.proxy_protocol = "socks4a".to_owned();
+        cfg.wrapped_socks = WrappedSocksConfig::default();
+        cfg.user = "operator".to_owned();
+        validate_proxy_config(&cfg).unwrap();
+        cfg.pass = "unused".to_owned();
+        assert!(validate_proxy_config(&cfg).is_err());
+    }
+
+    #[test]
+    fn tls_identity_is_validated_and_not_ignored() {
+        let mut cfg = ProxyConfig {
+            proxy_protocol: "http".to_owned(),
+            tls_server_name: "proxy.test:443".to_owned(),
+            ..ProxyConfig::default()
+        };
+        assert!(validate_proxy_config(&cfg).is_err());
+        cfg.tls_server_name = "proxy.test".to_owned();
+        validate_proxy_config(&cfg).unwrap();
+        cfg.proxy_protocol = "socks5".to_owned();
+        assert!(validate_proxy_config(&cfg).is_err());
     }
 }

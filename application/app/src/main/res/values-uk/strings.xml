@@ -1129,8 +1129,8 @@ APatch: 10700+</string>
     <string name="myproxy_protocol_http">HTTP CONNECT</string>
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
-    <string name="myproxy_tls_name_label">Ім'я сервера TLS</string>
-    <string name="myproxy_tls_name_hint">Необов'язковий SNI / HTTP authority для HTTPS, HTTP/2 та HTTP/3. Залиште порожнім, щоб отримати з хоста.</string>
+    <string name="myproxy_tls_name_label">Ім’я сервера TLS</string>
+    <string name="myproxy_tls_name_hint">Ім’я хоста або IP із сертифіката проксі. Якщо поле порожнє, HTTP/1.1 та HTTP/2 передають дані й пароль без шифрування. HTTP/3 завжди використовує TLS і за порожнього поля перевіряє IP проксі.</string>
 
     <string name="tab_opera_args">Аргументи</string>
     <string name="opera_args_api_proxy_title">Проксі API (-api-proxy)</string>

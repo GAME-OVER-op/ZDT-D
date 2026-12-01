@@ -1130,7 +1130,7 @@ APatch: ‏10700+</string>
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">اسم خادم TLS</string>
-    <string name="myproxy_tls_name_hint">اسم SNI / HTTP authority اختياري لـ HTTPS و HTTP/2 و HTTP/3. اتركه فارغًا لاشتقاقه من المضيف.</string>
+    <string name="myproxy_tls_name_hint">اسم المضيف أو عنوان IP في شهادة الوكيل. إذا تُرك الحقل فارغًا، فلن تُشفّر البيانات أو بيانات الاعتماد في HTTP/1.1 وHTTP/2. يستخدم HTTP/3 بروتوكول TLS دائمًا، ويتحقق من عنوان IP للوكيل عند ترك الحقل فارغًا.</string>
 
     <string name="tab_opera_args">الوسائط</string>
     <string name="opera_args_api_proxy_title">وكيل API ‏(-api-proxy)</string>

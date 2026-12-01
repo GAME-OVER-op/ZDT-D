@@ -1130,7 +1130,7 @@ Tính năng bảo vệ không hoạt động trong chế độ điểm phát só
     <string name="myproxy_protocol_h2">HTTP/2</string>
     <string name="myproxy_protocol_h3">HTTP/3</string>
     <string name="myproxy_tls_name_label">Tên máy chủ TLS</string>
-    <string name="myproxy_tls_name_hint">SNI / HTTP authority tùy chọn cho HTTPS, HTTP/2 và HTTP/3. Để trống để suy ra từ host.</string>
+    <string name="myproxy_tls_name_hint">Tên máy chủ hoặc IP trong chứng chỉ proxy. Nếu để trống, HTTP/1.1 và HTTP/2 không mã hóa dữ liệu hay thông tin đăng nhập. HTTP/3 luôn dùng TLS và xác minh IP của proxy khi để trống.</string>
 
     <string name="tab_opera_args">Đối số</string>
     <string name="opera_args_api_proxy_title">Proxy API (-api-proxy)</string>

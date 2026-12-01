@@ -1122,6 +1122,15 @@ APatch：10700+</string>
     <string name="myproxy_proto_mode_desc">选择 TPROXY 为此配置文件重定向的协议。重启服务后应用。</string>
     <string name="myproxy_proto_mode_tcp">TCP</string>
     <string name="myproxy_proto_mode_tcp_udp">TCP + UDP</string>
+    <string name="myproxy_protocol_title">上游协议</string>
+    <string name="myproxy_protocol_desc">选择 t2s 连接上游代理所使用的协议。重启服务后生效。</string>
+    <string name="myproxy_protocol_socks5">SOCKS5</string>
+    <string name="myproxy_protocol_socks4">SOCKS4</string>
+    <string name="myproxy_protocol_http">HTTP CONNECT</string>
+    <string name="myproxy_protocol_h2">HTTP/2</string>
+    <string name="myproxy_protocol_h3">HTTP/3</string>
+    <string name="myproxy_tls_name_label">TLS 服务器名称</string>
+    <string name="myproxy_tls_name_hint">代理证书中的主机名或 IP。留空时，HTTP/1.1 和 HTTP/2 不加密数据和凭据。HTTP/3 始终使用 TLS，留空时验证代理的 IP。</string>
 
     <string name="tab_opera_args">参数</string>
     <string name="opera_args_api_proxy_title">API 代理（-api-proxy）</string>

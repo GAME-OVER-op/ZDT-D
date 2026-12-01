@@ -282,9 +282,11 @@ fun T2sPanelScreen(
                 showSnack(if (ok) "Соединение закрыто" else "Не удалось закрыть соединение")
               }
             }
-            2 -> BackendsTab(commonModifier, state.backends, onAdd = { host, backendPort, user, pass ->
+            2 -> BackendsTab(commonModifier, state.backends, state.instance.proxyProtocol, onAdd = { host, backendPort, user, pass ->
               coroutineScope.launch {
-                val ok = withContext(Dispatchers.IO) { runCatching { client.addBackend(host, backendPort, user, pass) }.getOrDefault(false) }
+                val ok = withContext(Dispatchers.IO) {
+                  runCatching { client.addBackend(host, backendPort, user, pass, state.instance.proxyProtocol) }.getOrDefault(false)
+                }
                 showSnack(if (ok) "Backend добавлен" else "Не удалось добавить backend")
               }
             }, onRemove = { addr ->
@@ -376,7 +378,7 @@ private fun ConnectionsTab(modifier: Modifier, connections: List<T2sConnection>,
 }
 
 @Composable
-private fun BackendsTab(modifier: Modifier, backends: List<T2sBackend>, onAdd: (String, Int, String, String) -> Unit, onRemove: (String) -> Unit) {
+private fun BackendsTab(modifier: Modifier, backends: List<T2sBackend>, protocol: String, onAdd: (String, Int, String, String) -> Unit, onRemove: (String) -> Unit) {
   var showAdd by remember { mutableStateOf(false) }
   LazyColumn(
     modifier = modifier,
@@ -400,7 +402,7 @@ private fun BackendsTab(modifier: Modifier, backends: List<T2sBackend>, onAdd: (
     if (backends.isEmpty()) item { EmptyCard("Backends не найдены") }
     items(backends, key = { it.addr }) { backend -> BackendCard(backend, onRemove) }
   }
-  if (showAdd) AddBackendDialog(onDismiss = { showAdd = false }, onAdd = { host, p, u, pass -> showAdd = false; onAdd(host, p, u, pass) })
+  if (showAdd) AddBackendDialog(protocol, onDismiss = { showAdd = false }, onAdd = { host, p, u, pass -> showAdd = false; onAdd(host, p, u, pass) })
 }
 
 @Composable
@@ -608,22 +610,23 @@ private fun SpeedChartCard(samples: List<SpeedSample>, frameTimeMs: LongState) =
   }
 }
 
-@Composable private fun AddBackendDialog(onDismiss: () -> Unit, onAdd: (String, Int, String, String) -> Unit) {
+@Composable private fun AddBackendDialog(protocol: String, onDismiss: () -> Unit, onAdd: (String, Int, String, String) -> Unit) {
+  val socks4 = protocol == "socks4"
   var host by remember { mutableStateOf("127.0.0.1") }
   var port by remember { mutableStateOf("") }
   var user by remember { mutableStateOf("") }
   var pass by remember { mutableStateOf("") }
-  AlertDialog(onDismissRequest = onDismiss, title = { Text("Добавить SOCKS backend") }, text = {
+  AlertDialog(onDismissRequest = onDismiss, title = { Text("Добавить backend (${protocol.uppercase()})") }, text = {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       OutlinedTextField(host, { host = it }, label = { Text("Host") }, singleLine = true)
       OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("Port") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-      OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true)
-      OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true)
+      OutlinedTextField(user, { user = it }, label = { Text(if (socks4) stringResource(R.string.myproxy_socks4_user_id) else "Username") }, singleLine = true)
+      if (!socks4) OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true)
     }
   }, confirmButton = {
     Button(onClick = {
       val parsedPort = port.toIntOrNull()?.takeIf { it in 1..65535 }
-      if (parsedPort != null) onAdd(host, parsedPort, user, pass)
+      if (parsedPort != null) onAdd(host, parsedPort, user, if (socks4) "" else pass)
     }) { Text("Добавить") }
   }, dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }

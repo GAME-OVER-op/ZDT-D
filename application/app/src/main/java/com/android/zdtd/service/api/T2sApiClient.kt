@@ -41,16 +41,17 @@ class T2sApiClient(
     return obj.optBoolean("ok", false) || obj.optString("result") == "ok"
   }
 
-  fun addBackend(host: String, port: Int, username: String = "", password: String = ""): Boolean {
+  fun addBackend(host: String, port: Int, username: String = "", password: String = "", protocol: String? = null): Boolean {
     val body = JSONObject().put("host", host).put("port", port)
     if (username.isNotBlank()) body.put("username", username)
-    if (password.isNotBlank()) body.put("password", password)
+    if (password.isNotEmpty()) body.put("password", password)
+    if (protocol != null) body.put("protocol", protocol)
     val obj = requestJson("POST", "/api/v1/backends/add", body)
     return obj.optBoolean("ok", false) || obj.optString("result") == "ok"
   }
 
   fun removeBackend(addr: String): Boolean {
-    val host = addr.substringBeforeLast(':', addr)
+    val host = addr.substringBeforeLast(':', addr).removeSurrounding("[", "]")
     val port = addr.substringAfterLast(':', "0").toIntOrNull() ?: return false
     val obj = requestJson("POST", "/api/v1/backends/remove", JSONObject().put("host", host).put("port", port))
     return obj.optBoolean("ok", false) || obj.optString("result") == "ok"
@@ -158,6 +159,7 @@ data class T2sInstance(
   val externalPort: Int = 0,
   val backendMode: String = "",
   val updatedAt: Long = 0L,
+  val proxyProtocol: String = "socks5",
 ) {
   companion object {
     fun fromJson(obj: JSONObject?): T2sInstance = T2sInstance(
@@ -171,6 +173,7 @@ data class T2sInstance(
       externalPort = obj?.optInt("external_port", 0) ?: 0,
       backendMode = obj?.optString("backend_mode", "").orEmpty(),
       updatedAt = obj?.optLong("updated_at", 0L) ?: 0L,
+      proxyProtocol = obj?.optString("proxy_protocol", "socks5").orEmpty().ifBlank { "socks5" },
     )
   }
 }

@@ -6,6 +6,8 @@ pub enum BackendState {
     Red,
 }
 
+fn default_backend_protocol() -> String { "socks5".to_string() }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RuntimeFailureClass {
     Soft,
@@ -16,6 +18,9 @@ enum RuntimeFailureClass {
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub struct BackendStatus {
     pub addr: String,
+    /// Upstream protocol. Missing in legacy snapshots -> SOCKS5.
+    #[serde(default = "default_backend_protocol")]
+    pub protocol: String,
     pub state: BackendState,
     pub healthy: bool,
     pub last_check: u64,
@@ -152,6 +157,8 @@ impl SocksBackends {
 
         let status = addrs.iter().map(|sa| BackendStatus{
             addr: sa.to_string(),
+            protocol: crate::upstream::ProxyProtocol::parse(&args.proxy_protocol)
+                .unwrap_or_default().as_str().to_string(),
             state: BackendState::Red,
             healthy: false,
             last_check: now,
@@ -1082,12 +1089,16 @@ impl SocksBackends {
         changed
     }
 
-    pub fn add(&mut self, addr: SocketAddr, auth: Option<(String, String)>) {
+    pub fn add(&mut self, addr: SocketAddr, auth: Option<(String, String)>, protocol: &str) {
         if self.addrs.iter().any(|a| *a == addr) { return; }
         self.addrs.push(addr);
         self.auth_override.push(auth);
         self.status.push(BackendStatus{
             addr: addr.to_string(),
+            protocol: crate::upstream::ProxyProtocol::parse(protocol)
+                .unwrap_or_default()
+                .as_str()
+                .to_string(),
             state: BackendState::Red,
             healthy: false,
             last_check: now_ts(),
@@ -1333,8 +1344,9 @@ impl SocksBackends {
                 self.status[idx].internet_ping_ms = None;
                 self.status[idx].last_error = err;
             } else {
-                // Keep last heavy-probe result for stable green backends during light checks.
-                self.status[idx].last_error = if prev.state == BackendState::Green { prev.last_error.clone() } else { None };
+                // A light success does not invalidate the last result of the
+                // full tunnel probe. Keep the reason while it remains Yellow.
+                self.status[idx].last_error = if prev.state == BackendState::Red { None } else { prev.last_error.clone() };
             }
         }
 

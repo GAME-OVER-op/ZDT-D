@@ -642,9 +642,10 @@ fun ConstructionStudioScreen(
       val connectPort = connectFrom.id.substringAfter("t2s:", "").substringBefore(":").toIntOrNull()?.takeIf { it > 0 }
       val sourceT2sListenPort = connectPort?.let { webPort -> report.t2sInstances.firstOrNull { it.webPort == webPort }?.listenPort }
       val connectPoll = connectPort?.let { t2sPolls[it] }
+      val sourceProtocol = connectPoll?.state?.instance?.proxyProtocol
       val connectedAddrs = connectPoll?.state?.backends?.map { it.addr }?.toSet().orEmpty()
-      val connectCandidates = remember(constructionEndpoints, connectedAddrs, report.proxyEndpoints, sourceT2sListenPort) {
-        mergeConstructionCandidates(constructionEndpoints, connectedAddrs, report.proxyEndpoints, sourceT2sListenPort)
+      val connectCandidates = remember(constructionEndpoints, connectedAddrs, report.proxyEndpoints, sourceT2sListenPort, sourceProtocol) {
+        mergeConstructionCandidates(constructionEndpoints, connectedAddrs, report.proxyEndpoints, sourceT2sListenPort, sourceProtocol)
       }
 
       fun finishT2sBackend(endpoint: ApiModels.ConstructionProxyEndpointCandidate, disconnect: Boolean) {
@@ -657,8 +658,10 @@ fun ConstructionStudioScreen(
           val latestPolls = withContext(Dispatchers.IO) {
             val client = T2sApiClient(rootManager, port)
             val host = endpoint.host.ifBlank { "127.0.0.1" }
-            val addr = "$host:${endpoint.port}"
-            runCatching { if (disconnect) client.removeBackend(addr) else client.addBackend(host, endpoint.port) }
+            runCatching {
+              if (disconnect) client.removeBackend(constructionEndpointAddress(endpoint))
+              else client.addBackend(host, endpoint.port, protocol = sourceProtocol)
+            }
             runCatching { client.recheckBackends() }
             if (!disconnect) {
               emptyMap()
@@ -690,11 +693,10 @@ fun ConstructionStudioScreen(
           connectFromId = null
         },
         onPick = { candidate ->
-          val host = candidate.host.ifBlank { "127.0.0.1" }
-          val connected = connectPoll?.state?.backends?.any { it.addr == "$host:${candidate.port}" || it.addr.endsWith(":${candidate.port}") } == true
+          val connected = constructionEndpointAddress(candidate) in connectedAddrs
           when {
             connected -> finishT2sBackend(candidate, disconnect = true)
-            candidate.running -> finishT2sBackend(candidate, disconnect = false)
+            canAddConstructionEndpoint(candidate) -> finishT2sBackend(candidate, disconnect = false)
             else -> connectFromId = null
           }
         },
@@ -1391,8 +1393,7 @@ private fun StudioConnectSheet(
         Text(stringResource(R.string.construction_studio_connect_picker_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
       }
       candidates.forEach { endpoint ->
-        val host = endpoint.host.ifBlank { "127.0.0.1" }
-        val connected = connectedAddrs.any { it == "$host:${endpoint.port}" || it.endsWith(":${endpoint.port}") }
+        val connected = constructionEndpointAddress(endpoint) in connectedAddrs
         val accent = programColor(endpoint.programId)
         Surface(
           modifier = Modifier.fillMaxWidth(),
@@ -1432,16 +1433,34 @@ private fun StudioConnectSheet(
   }
 }
 
+private fun constructionEndpointSupportsProtocol(kind: String, protocol: String?): Boolean =
+  when (val normalized = kind.lowercase()) {
+    "mixed" -> protocol == "socks5" || protocol == "http"
+    "t2s" -> protocol == "socks5" // This is the input, not the instance's upstream.
+    else -> protocol == normalized
+  }
+
+private fun constructionEndpointAddress(endpoint: ApiModels.ConstructionProxyEndpointCandidate): String {
+  val host = endpoint.host.ifBlank { "127.0.0.1" }.removeSurrounding("[", "]")
+  return if (':' in host) "[$host]:${endpoint.port}" else "$host:${endpoint.port}"
+}
+
+private fun isConfiguredH3Endpoint(endpoint: ApiModels.ConstructionProxyEndpointCandidate): Boolean =
+  endpoint.programId == "myproxy" && endpoint.kind == "h3"
+
+private fun canAddConstructionEndpoint(endpoint: ApiModels.ConstructionProxyEndpointCandidate): Boolean =
+  endpoint.running || isConfiguredH3Endpoint(endpoint)
+
 private fun mergeConstructionCandidates(
   candidates: List<ApiModels.ConstructionProxyEndpointCandidate>,
   connectedAddrs: Set<String>,
   proxyEndpoints: List<ApiModels.TrafficBackendPort>,
   sourceT2sListenPort: Int?,
+  sourceProtocol: String?,
 ): List<ApiModels.ConstructionProxyEndpointCandidate> {
   val byAddr = LinkedHashMap<String, ApiModels.ConstructionProxyEndpointCandidate>()
   fun putBest(candidate: ApiModels.ConstructionProxyEndpointCandidate) {
-    val host = candidate.host.ifBlank { "127.0.0.1" }
-    val key = "$host:${candidate.port}"
+    val key = constructionEndpointAddress(candidate)
     val prev = byAddr[key]
     if (prev == null || constructionCandidatePriority(candidate) < constructionCandidatePriority(prev)) {
       byAddr[key] = candidate
@@ -1451,12 +1470,12 @@ private fun mergeConstructionCandidates(
     .asSequence()
     .filter { it.enabled }
     .filterNot { normalizeRouteProgramId(it.programId) == "t2s" && sourceT2sListenPort != null && it.port == sourceT2sListenPort }
+    .filter { candidate ->
+      constructionEndpointSupportsProtocol(candidate.kind, sourceProtocol) &&
+        (canAddConstructionEndpoint(candidate) || constructionEndpointAddress(candidate) in connectedAddrs)
+    }
     .forEach(::putBest)
   return byAddr.values
-    .filter { candidate ->
-      val host = candidate.host.ifBlank { "127.0.0.1" }
-      candidate.running || connectedAddrs.any { it == "$host:${candidate.port}" || it.endsWith(":${candidate.port}") }
-    }
     .sortedWith(compareBy<ApiModels.ConstructionProxyEndpointCandidate> { !it.running }.thenBy { constructionEndpointTitle(it, proxyEndpoints) }.thenBy { it.port })
 }
 
@@ -1481,7 +1500,7 @@ private fun constructionEndpointTitle(
   if (label != null) return label
   return listOfNotNull(endpoint.profile, endpoint.server?.let(::constructionServerDisplayName))
     .joinToString(" / ")
-    .ifBlank { endpoint.label.ifBlank { "${endpoint.host.ifBlank { "127.0.0.1" }}:${endpoint.port}" } }
+    .ifBlank { endpoint.label.ifBlank { constructionEndpointAddress(endpoint) } }
 }
 
 @Composable
@@ -1495,7 +1514,7 @@ private fun constructionEndpointSubtitle(
     val parts = mutableListOf<String>()
     parts += "t2s cascade"
     if (source.isNotBlank()) parts += source
-    parts += "${endpoint.host.ifBlank { "127.0.0.1" }}:${endpoint.port}"
+    parts += constructionEndpointAddress(endpoint)
     parts += when {
       connected -> stringResource(R.string.construction_studio_endpoint_status_connected)
       endpoint.running -> stringResource(R.string.construction_studio_endpoint_status_running)
@@ -1510,10 +1529,11 @@ private fun constructionEndpointSubtitle(
   val endpointName = if (resolved != null && !sameEndpointIdentity(endpoint, resolved)) "via $source" else source
   val parts = mutableListOf<String>()
   parts += endpointName
-  parts += "${endpoint.host.ifBlank { "127.0.0.1" }}:${endpoint.port}"
+  parts += constructionEndpointAddress(endpoint)
   parts += when {
     connected -> stringResource(R.string.construction_studio_endpoint_status_connected)
     endpoint.running -> stringResource(R.string.construction_studio_endpoint_status_running)
+    isConfiguredH3Endpoint(endpoint) -> stringResource(R.string.construction_studio_endpoint_status_unverified)
     else -> stringResource(R.string.construction_studio_endpoint_status_unavailable)
   }
   return parts.joinToString(" • ")

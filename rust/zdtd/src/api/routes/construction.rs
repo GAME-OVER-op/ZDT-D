@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{collections::BTreeSet, fs, net::TcpStream, path::{Path, PathBuf}, time::Duration};
+use std::{collections::BTreeSet, fs, net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream}, path::{Path, PathBuf}, time::Duration};
 
 use crate::settings;
 use super::super::http::{write_empty_404, write_err, write_json};
@@ -94,8 +94,9 @@ fn collect_construction_proxy_endpoint_candidates() -> Result<Vec<ConstructionPr
             .then(a.profile.cmp(&b.profile))
             .then(a.server.cmp(&b.server))
             .then(a.port.cmp(&b.port))
+            .then(a.host.cmp(&b.host))
     });
-    out.dedup_by(|a, b| a.program_id == b.program_id && a.profile == b.profile && a.server == b.server && a.port == b.port);
+    out.dedup_by(|a, b| a.program_id == b.program_id && a.profile == b.profile && a.server == b.server && a.port == b.port && a.host == b.host);
     Ok(out)
 }
 
@@ -144,6 +145,21 @@ fn push_construction_candidate(
     enabled: bool,
     app_list_path: Option<PathBuf>,
 ) {
+    push_construction_candidate_at(out, program_id, profile, server,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)), kind, enabled, app_list_path);
+}
+
+fn push_construction_candidate_at(
+    out: &mut Vec<ConstructionProxyEndpointCandidate>,
+    program_id: &str,
+    profile: Option<String>,
+    server: Option<String>,
+    addr: SocketAddr,
+    kind: &str,
+    enabled: bool,
+    app_list_path: Option<PathBuf>,
+) {
+    let port = addr.port();
     if port == 0 { return; }
     let app_api_path = app_list_path.map(|_| app_path_to_api_path(program_id, profile.as_deref(), "common"));
     let label = [Some(program_id.to_string()), profile.clone(), server.clone()]
@@ -152,18 +168,20 @@ fn push_construction_candidate(
         .collect::<Vec<_>>()
         .join(" / ");
     let key = format!("{}:{}:{}:{}", program_id, profile.clone().unwrap_or_default(), server.clone().unwrap_or_default(), port);
+    let key = if addr.ip() == Ipv4Addr::LOCALHOST { key } else { format!("{key}:{}", addr.ip()) };
     out.push(ConstructionProxyEndpointCandidate {
         key,
         program_id: program_id.to_string(),
         profile,
         server,
         slot: "common".to_string(),
-        host: "127.0.0.1".to_string(),
+        host: addr.ip().to_string(),
         port,
-        label: if label.is_empty() { format!("127.0.0.1:{port}") } else { format!("{label} :{port}") },
+        label: if label.is_empty() { addr.to_string() } else { format!("{label} :{port}") },
         kind: kind.to_string(),
         enabled,
-        running: tcp_port_open("127.0.0.1", port),
+        // A TCP listener on the same port says nothing about QUIC.
+        running: kind != "h3" && TcpStream::connect_timeout(&addr, Duration::from_millis(140)).is_ok(),
         app_list_path: app_api_path,
     });
 }
@@ -261,12 +279,81 @@ fn collect_construction_myproxy_candidates(root: &Path, out: &mut Vec<Constructi
         if !profile_dir.is_dir() { continue; }
         let Some(profile) = profile_dir.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()) else { continue; };
         let enabled = active.profiles.get(&profile).map(|st| st.enabled).unwrap_or(false);
-        let proxy: serde_json::Value = read_json(&profile_dir.join("proxy.json")).unwrap_or_else(|_| json!({}));
-        for port in parse_myproxy_ports_for_construction(&proxy) {
-            // myproxy upstreams are local SOCKS candidates, but myproxy cannot start the upstream server itself.
-            // If the same port belongs to a real project endpoint, the Android picker prefers that real endpoint.
-            push_construction_candidate(out, "myproxy", Some(profile.clone()), Some("upstream".to_string()), port, "socks5", enabled, Some(profile_dir.join("app/uid/user_program")));
+        let Ok(proxy) = read_json::<crate::programs::myproxy::ProxyConfig>(&profile_dir.join("proxy.json")) else { continue; };
+        push_myproxy_candidates(out, &profile, &profile_dir, &proxy, enabled);
+    }
+}
+
+fn push_myproxy_candidates(
+    out: &mut Vec<ConstructionProxyEndpointCandidate>,
+    profile: &str,
+    profile_dir: &Path,
+    proxy: &crate::programs::myproxy::ProxyConfig,
+    enabled: bool,
+) {
+    let Some(kind) = myproxy_construction_kind(proxy) else { return; };
+    let ports = parse_myproxy_ports_for_construction(proxy);
+    // Construction only manages local endpoints. Do not substitute loopback
+    // for a remote backend with the same port, and do not probe it from here.
+    let hosts: BTreeSet<IpAddr> = proxy.host.split(',').filter_map(|host| {
+        let host = host.trim();
+        if host.eq_ignore_ascii_case("localhost") {
+            return Some(Ipv4Addr::LOCALHOST.into());
         }
+        host.parse::<IpAddr>().ok().filter(IpAddr::is_loopback)
+    }).collect();
+    for host in hosts {
+        for &port in &ports {
+            push_construction_candidate_at(out, "myproxy", Some(profile.to_owned()), Some("upstream".to_owned()),
+                SocketAddr::new(host, port), kind, enabled, Some(profile_dir.join("app/uid/user_program")));
+        }
+    }
+}
+
+fn myproxy_construction_kind(proxy: &crate::programs::myproxy::ProxyConfig) -> Option<&'static str> {
+    match crate::programs::myproxy::normalize_proxy_protocol(&proxy.proxy_protocol).as_str() {
+        "socks5" => Some("socks5"),
+        "socks4" => Some("socks4"),
+        "http" => Some("http"),
+        "h2" => Some("h2"),
+        "h3" => Some("h3"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod myproxy_tests {
+    use super::*;
+    use crate::programs::myproxy::ProxyConfig;
+    use std::net::TcpListener;
+
+    #[test]
+    fn myproxy_candidates_use_configured_local_host_and_never_tcp_probe_h3() -> Result<()> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let mut proxy = ProxyConfig {
+            host: "proxy.test".to_owned(),
+            ports: vec![port],
+            proxy_protocol: "quic".to_owned(),
+            ..ProxyConfig::default()
+        };
+        let mut candidates = Vec::new();
+        push_myproxy_candidates(&mut candidates, "test", Path::new("test"), &proxy, true);
+        assert!(candidates.is_empty(), "do not advertise the TCP listener as a remote proxy");
+
+        proxy.host = "localhost,::1".to_owned();
+        push_myproxy_candidates(&mut candidates, "test", Path::new("test"), &proxy, true);
+        assert_eq!(candidates.len(), 2);
+        assert_ne!(candidates[0].key, candidates[1].key);
+        assert!(candidates.iter().all(|candidate| candidate.port == port && candidate.kind == "h3" && !candidate.running));
+        assert!(candidates.iter().any(|candidate| candidate.host == "::1"));
+        Ok(())
+    }
+
+    #[test]
+    fn myproxy_priority_direct_only_is_not_an_upstream_candidate() {
+        let proxy = ProxyConfig { ports: vec![0], ..ProxyConfig::default() };
+        assert!(parse_myproxy_ports_for_construction(&proxy).is_empty());
     }
 }
 
@@ -373,33 +460,8 @@ fn tcp_port_open(host: &str, port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(140)).is_ok()
 }
 
-
-fn parse_myproxy_ports_for_construction(v: &serde_json::Value) -> Vec<u16> {
-    let mut out = Vec::<u16>::new();
-    if let Some(arr) = v.get("ports").and_then(|x| x.as_array()) {
-        for item in arr {
-            if let Some(port) = item.as_u64().and_then(|x| u16::try_from(x).ok()).filter(|p| *p > 0) {
-                out.push(port);
-            }
-        }
-    }
-    if out.is_empty() {
-        match v.get("port") {
-            Some(serde_json::Value::Number(n)) => {
-                if let Some(port) = n.as_u64().and_then(|x| u16::try_from(x).ok()).filter(|p| *p > 0) { out.push(port); }
-            }
-            Some(serde_json::Value::String(s)) => out.extend(parse_port_list_for_construction(s)),
-            Some(serde_json::Value::Array(items)) => {
-                for item in items {
-                    if let Some(port) = item.as_u64().and_then(|x| u16::try_from(x).ok()).filter(|p| *p > 0) { out.push(port); }
-                }
-            }
-            _ => {}
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-    out
+fn parse_myproxy_ports_for_construction(proxy: &crate::programs::myproxy::ProxyConfig) -> Vec<u16> {
+    proxy.effective_ports().unwrap_or_default().into_iter().filter(|port| *port != 0).collect()
 }
 
 fn parse_port_list_for_construction(raw: &str) -> Vec<u16> {

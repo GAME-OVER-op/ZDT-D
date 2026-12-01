@@ -25,6 +25,8 @@ pub struct T2sSpawnConfig<'a> {
     pub priority_speed_aware: bool,
     pub socks_user: Option<&'a str>,
     pub socks_pass: Option<&'a str>,
+    pub proxy_protocol: &'a str,
+    pub proxy_tls_name: &'a str,
     pub wrapped_socks_host: Option<&'a str>,
     pub wrapped_socks_port: Option<u16>,
     pub wrapped_socks_user: Option<&'a str>,
@@ -49,6 +51,8 @@ impl<'a> Default for T2sSpawnConfig<'a> {
             priority_speed_aware: false,
             socks_user: None,
             socks_pass: None,
+            proxy_protocol: "socks5",
+            proxy_tls_name: "",
             wrapped_socks_host: None,
             wrapped_socks_port: None,
             wrapped_socks_user: None,
@@ -61,6 +65,37 @@ pub fn t2s_tproxy_enabled() -> bool {
     settings::load_api_settings()
         .map(|st| st.tproxy_enabled)
         .unwrap_or(false)
+}
+
+fn append_upstream_args(cmd: &mut Command, cfg: &T2sSpawnConfig<'_>) {
+    fn credential(cmd: &mut Command, flag: &str, value: &str) {
+        // A password or user ID starting with '-' is a value, not a Clap flag.
+        if value.starts_with('-') {
+            cmd.arg(format!("{flag}={value}"));
+        } else {
+            cmd.arg(flag).arg(value);
+        }
+    }
+
+    let protocol = cfg.proxy_protocol.trim();
+    if !matches!(protocol, "" | "socks5") {
+        cmd.arg("--proxy-protocol").arg(protocol);
+    }
+    let tls_name = cfg.proxy_tls_name.trim();
+    if !tls_name.is_empty() {
+        cmd.arg("--proxy-tls-name").arg(tls_name);
+    }
+    if protocol == "socks4" {
+        if let Some(user_id) = cfg.socks_user.map(str::trim).filter(|u| !u.is_empty()) {
+            credential(cmd, "--socks-user", user_id);
+        }
+    } else if let (Some(user), Some(pass)) = (cfg.socks_user, cfg.socks_pass) {
+        if !user.trim().is_empty() || !pass.trim().is_empty() {
+            let pass = if matches!(protocol, "http" | "h2" | "h3") { pass } else { pass.trim() };
+            credential(cmd, "--socks-user", user.trim());
+            credential(cmd, "--socks-pass", pass);
+        }
+    }
 }
 
 pub fn spawn_t2s_proxy(cfg: T2sSpawnConfig<'_>) -> Result<()> {
@@ -94,6 +129,8 @@ pub fn spawn_t2s_proxy(cfg: T2sSpawnConfig<'_>) -> Result<()> {
         cmd.arg("--web-port").arg(web_port.to_string());
     }
 
+    append_upstream_args(&mut cmd, &cfg);
+
     cmd.arg("--program")
         .arg(cfg.program)
         .arg("--profile")
@@ -112,13 +149,6 @@ pub fn spawn_t2s_proxy(cfg: T2sSpawnConfig<'_>) -> Result<()> {
     }
     if cfg.priority_speed_aware {
         cmd.arg("--priority-speed-aware");
-    }
-
-    if let (Some(user), Some(pass)) = (cfg.socks_user, cfg.socks_pass) {
-        if !user.trim().is_empty() || !pass.trim().is_empty() {
-            cmd.arg("--socks-user").arg(user.trim())
-                .arg("--socks-pass").arg(pass.trim());
-        }
     }
 
     if let (Some(host), Some(port)) = (cfg.wrapped_socks_host, cfg.wrapped_socks_port) {
@@ -157,4 +187,42 @@ pub fn spawn_t2s_proxy(cfg: T2sSpawnConfig<'_>) -> Result<()> {
         cfg.log_path.display(),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn upstream_args(config: T2sSpawnConfig<'_>) -> Vec<String> {
+        let mut cmd = Command::new("t2s");
+        append_upstream_args(&mut cmd, &config);
+        cmd.get_args().map(|arg| arg.to_str().unwrap().to_owned()).collect()
+    }
+
+    #[test]
+    fn upstream_arguments_preserve_legacy_and_forward_protocol_specific_fields() {
+        assert!(upstream_args(T2sSpawnConfig::default()).is_empty());
+        assert_eq!(upstream_args(T2sSpawnConfig {
+            proxy_protocol: "socks4",
+            socks_user: Some("operator"),
+            ..T2sSpawnConfig::default()
+        }), ["--proxy-protocol", "socks4", "--socks-user", "operator"]);
+        assert_eq!(upstream_args(T2sSpawnConfig {
+            proxy_protocol: "http",
+            proxy_tls_name: "proxy.test",
+            socks_user: Some("operator"),
+            socks_pass: Some(" example "),
+            ..T2sSpawnConfig::default()
+        }), ["--proxy-protocol", "http", "--proxy-tls-name", "proxy.test", "--socks-user", "operator", "--socks-pass", " example "]);
+    }
+
+    #[test]
+    fn upstream_credentials_starting_with_dash_are_not_parsed_as_flags() {
+        assert_eq!(upstream_args(T2sSpawnConfig {
+            proxy_protocol: "h2",
+            socks_user: Some("-operator"),
+            socks_pass: Some("--pass"),
+            ..T2sSpawnConfig::default()
+        }), ["--proxy-protocol", "h2", "--socks-user=-operator", "--socks-pass=--pass"]);
+    }
 }

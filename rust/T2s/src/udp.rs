@@ -745,6 +745,22 @@ async fn run_non_root_udp_target_session(
     }
 }
 
+/// A TCP-only upstream has no UDP fallback. Only an explicit Direct rule or
+/// a priority direct marker (without an overriding rule) permits direct UDP.
+fn tcp_only_udp_goes_direct(state: &AppState, action: Option<rules::Action>) -> bool {
+    match action {
+        Some(rules::Action::Direct) => true,
+        None => match state.args.priority_zero_mode() {
+            PriorityZeroMode::DirectOnly => true,
+            PriorityZeroMode::DirectFirst => {
+                state.runtime.udp_direct_allowed() && state.runtime.direct_path_available()
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 async fn open_non_root_udp_transport(
     state: &AppState,
     target: &socks5::TargetAddr,
@@ -755,10 +771,19 @@ async fn open_non_root_udp_transport(
     };
     let (target_host, target_port) = stats_target.to_host_port_string();
     let proto = rules::classify_protocol(target_port);
-    let mut udp_socks_available = state.backends.lock().udp_available();
+    let supports_udp = state.args.upstream_supports_udp();
+    let mut udp_socks_available = supports_udp && state.backends.lock().udp_available();
     let action = state
         .rules
         .decide(&proto, &target_host, target_port, udp_socks_available, true);
+
+    if !supports_udp {
+        if tcp_only_udp_goes_direct(state, action) {
+            return prepare_non_root_direct_udp_transport(&stats_target).await.map(Some);
+        }
+        state.stats.inc_policy_drop();
+        return Ok(None);
+    }
 
     match action {
         Some(rules::Action::Drop) | Some(rules::Action::Reset) => {
@@ -1479,10 +1504,19 @@ async fn create_udp_session(
     let target = stats::Target::SockAddr(key.original_dst);
     let (target_host, target_port) = target.to_host_port_string();
     let proto = rules::classify_protocol(target_port);
-    let mut udp_socks_available = state.backends.lock().udp_available();
+    let supports_udp = state.args.upstream_supports_udp();
+    let mut udp_socks_available = supports_udp && state.backends.lock().udp_available();
     let action = state
         .rules
         .decide(&proto, &target_host, target_port, udp_socks_available, true);
+
+    if !supports_udp {
+        if tcp_only_udp_goes_direct(&state, action) {
+            return prepare_direct_session(state, key, id).await.map(Some);
+        }
+        state.stats.inc_policy_drop();
+        return Ok(None);
+    }
 
     match action {
         Some(rules::Action::Drop) | Some(rules::Action::Reset) => {
@@ -1579,6 +1613,40 @@ async fn create_udp_session(
         return Ok(None);
     }
     prepare_direct_session(state, key, id).await.map(Some)
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+    use crate::test_support::TestState;
+
+    #[tokio::test]
+    async fn tcp_only_udp_requires_explicit_direct_route() -> Result<()> {
+        let addr: SocketAddr = "127.0.0.1:443".parse()?;
+        let key = UdpSessionKey { peer: "127.0.0.1:12345".parse()?, original_dst: addr };
+        for (ports, rules, direct) in [
+            ("1080", "[]", false),
+            ("1080", r#"[{"when":{"is_udp":true},"action":"wait"}]"#, false),
+            ("1080", r#"[{"when":{"is_udp":true},"action":"direct"}]"#, true),
+            ("0", "[]", true),
+            ("0,1080", "[]", true),
+            ("0,1080", r#"[{"when":{"is_udp":true},"action":"socks"}]"#, false),
+        ] {
+            let fixture = TestState::new(&["--proxy-protocol", "h3", "--backend-mode", "priority", "--socks-port", ports], rules).await?;
+            let state = &fixture.state;
+            state.runtime.update_direct_internet(true, Some(1.0), None);
+            let non_root = tokio::time::timeout(Duration::from_secs(1), open_non_root_udp_transport(state, &socks5::TargetAddr::Ip(addr))).await??;
+            let transparent = tokio::time::timeout(Duration::from_secs(1), create_udp_session(state.clone(), key, 1)).await??;
+            if direct {
+                assert!(matches!(non_root, Some(NonRootUdpTransport::Direct { .. })));
+                assert!(matches!(transparent, Some(PreparedUdpSession::Direct { .. })));
+            } else {
+                assert!(non_root.is_none() && transparent.is_none());
+                assert_eq!(state.stats.snapshot().policy_drop, 2);
+            }
+        }
+        Ok(())
+    }
 }
 
 async fn wait_for_udp_backend(state: &AppState, timeout: Duration) -> bool {

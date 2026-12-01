@@ -22,6 +22,8 @@ pub struct InstanceMeta {
     pub listen_port: u16,
     pub external_port: u16,
     pub backend_mode: String,
+    /// Upstream proxy protocol; old metadata used SOCKS5.
+    pub proxy_protocol: String,
     pub priority_speed_aware: bool,
     pub runtime_mode: String,
     pub token_file: String,
@@ -98,6 +100,10 @@ impl ApiRuntime {
             listen_port: args.listen_port,
             external_port: args.external_port,
             backend_mode: format!("{:?}", args.backend_mode).to_ascii_lowercase(),
+            proxy_protocol: crate::upstream::ProxyProtocol::parse(&args.proxy_protocol)
+                .unwrap_or_default()
+                .as_str()
+                .to_string(),
             priority_speed_aware: args.priority_speed_aware,
             runtime_mode: args.runtime_mode().to_string(),
             token_file: token_file.to_string_lossy().to_string(),

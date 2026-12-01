@@ -1122,6 +1122,15 @@ Tính năng bảo vệ không hoạt động trong chế độ điểm phát só
     <string name="myproxy_proto_mode_desc">Chọn các giao thức mà TPROXY chuyển hướng cho hồ sơ này. Áp dụng sau khi khởi động lại dịch vụ.</string>
     <string name="myproxy_proto_mode_tcp">TCP</string>
     <string name="myproxy_proto_mode_tcp_udp">TCP + UDP</string>
+    <string name="myproxy_protocol_title">Giao thức upstream</string>
+    <string name="myproxy_protocol_desc">Chọn giao thức t2s dùng để kết nối tới proxy upstream. Áp dụng sau khi khởi động lại dịch vụ.</string>
+    <string name="myproxy_protocol_socks5">SOCKS5</string>
+    <string name="myproxy_protocol_socks4">SOCKS4</string>
+    <string name="myproxy_protocol_http">HTTP CONNECT</string>
+    <string name="myproxy_protocol_h2">HTTP/2</string>
+    <string name="myproxy_protocol_h3">HTTP/3</string>
+    <string name="myproxy_tls_name_label">Tên máy chủ TLS</string>
+    <string name="myproxy_tls_name_hint">Tên máy chủ hoặc IP trong chứng chỉ proxy. Nếu để trống, HTTP/1.1 và HTTP/2 không mã hóa dữ liệu hay thông tin đăng nhập. HTTP/3 luôn dùng TLS và xác minh IP của proxy khi để trống.</string>
 
     <string name="tab_opera_args">Đối số</string>
     <string name="opera_args_api_proxy_title">Proxy API (-api-proxy)</string>

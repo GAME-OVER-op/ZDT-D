@@ -996,6 +996,8 @@ pub(in crate::api) fn default_myproxy_proxy_value() -> serde_json::Value {
         "priority_speed_aware": false,
         "user": "",
         "pass": "",
+        "proxy_protocol": "socks5",
+        "tls_server_name": "",
         "wrapped_socks": { "host": "", "port": 0, "user": "", "pass": "" },
         "proto_mode": "tcp_udp"
     })

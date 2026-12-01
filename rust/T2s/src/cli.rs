@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use clap::{Parser, ValueEnum};
 use std::{net::IpAddr, path::{Path, PathBuf}};
 
@@ -7,7 +7,7 @@ pub const ROOT_TOKEN_FILE: &str = "/data/adb/modules/ZDT-D/api/token";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum BackendMode {
-    /// Balance traffic across all GREEN SOCKS5 backends (current/default behavior).
+    /// Balance traffic across all GREEN backends (default).
     Balance,
     /// Use backend priority groups; fall back to the next group only when the previous group has no GREEN backend.
     Priority,
@@ -28,8 +28,8 @@ pub enum PriorityZeroMode {
 #[derive(Clone, Debug, Parser)]
 #[command(
     name = "t2s",
-    about = "TCP/UDP -> SOCKS5 router for ZDT-D",
-    long_about = "t2s routes TCP and UDP traffic to one or more upstream SOCKS5 backends. Root mode supports explicit targets and transparent SO_ORIGINAL_DST/TPROXY traffic. --non-root turns the listener into an app-owned authenticated SOCKS5 router for Android VpnService/tun2socks pipelines.",
+    about = "TCP/UDP proxy router for ZDT-D",
+    long_about = "t2s routes TCP traffic through SOCKS5, SOCKS4(a), or HTTP/1.1, HTTP/2 and HTTP/3 CONNECT backends. Only SOCKS5 supports proxied UDP. Root mode supports explicit targets and transparent SO_ORIGINAL_DST/TPROXY traffic. --non-root turns the listener into an app-owned authenticated SOCKS5 router for Android VpnService/tun2socks pipelines.",
     after_help = r#"QUICK START (Android, transparent mode)
   1) Run t2s (transparent mode usually requires root):
        t2s --socks-host 1.2.3.4 --socks-port 1080 --web-socket
@@ -85,14 +85,23 @@ pub struct Args {
     #[arg(long, default_value_t=0)]
     pub external_port: u16,
 
-    #[arg(long, default_value="", help="Upstream SOCKS5 host(s), comma-separated. Not required for priority direct-only mode (--socks-port 0).")]
+    #[arg(long, default_value="", help="Upstream proxy host(s), comma-separated. Not required for priority direct-only mode (--socks-port 0).")]
     pub socks_host: String,
-    #[arg(long, required=true, help="Upstream SOCKS5 port(s), comma-separated")]
+    #[arg(long, required=true, help="Upstream proxy port(s), comma-separated")]
     pub socks_port: String,
     #[arg(long)]
     pub socks_user: Option<String>,
     #[arg(long)]
     pub socks_pass: Option<String>,
+
+    /// Upstream proxy protocol for all configured backends. Old setups omit this
+    /// flag and keep using SOCKS5. Accepted: socks5, socks4, http, h2, h3.
+    #[arg(long, default_value="socks5", help="Upstream proxy protocol: socks5 (default), socks4, http, h2, h3")]
+    pub proxy_protocol: String,
+    /// Enable TLS for HTTP/1.1 or H2 with the given certificate name. H3 uses TLS
+    /// regardless; an empty name uses the backend IP as the certificate identity.
+    #[arg(long, help="TLS certificate name for http/h2/h3; http/h2 are cleartext without this flag")]
+    pub proxy_tls_name: Option<String>,
 
     #[arg(long, default_value="", help="Optional SOCKS5 wrapper host. Empty disables Wrapped SOCKS5.")]
     pub wrapped_socks_host: String,
@@ -103,7 +112,7 @@ pub struct Args {
     #[arg(long)]
     pub wrapped_socks_pass: Option<String>,
 
-    #[arg(long, value_enum, default_value = "balance", help="SOCKS5 backend selection mode: balance or priority")]
+    #[arg(long, value_enum, default_value = "balance", help="Proxy backend selection mode: balance or priority")]
     pub backend_mode: BackendMode,
     #[arg(long, help="Priority groups for --backend-mode priority. Example: 1145,1146;1147. If omitted, --socks-port order is used as 1145;1146;1147")]
     pub backend_priority: Option<String>,
@@ -177,7 +186,13 @@ pub struct Args {
 
 impl Args {
     pub fn parse_and_normalize() -> Result<Self> {
-        let a = Args::parse();
+        Args::parse().validate()
+    }
+
+    fn validate(mut self) -> Result<Self> {
+        use crate::upstream::ProxyProtocol;
+
+        let a = &mut self;
         if (a.target_host.is_some() && a.target_port.is_none()) || (a.target_host.is_none() && a.target_port.is_some()) {
             return Err(anyhow!("--target-host and --target-port must be used together"));
         }
@@ -186,19 +201,47 @@ impl Args {
         if wrapped_host_set ^ wrapped_port_set {
             return Err(anyhow!("--wrapped-socks-host and --wrapped-socks-port must be used together, or both left empty"));
         }
-        if a.wrapped_socks_user.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false)
-            ^ a.wrapped_socks_pass.as_ref().map(|s| !s.is_empty()).unwrap_or(false)
-        {
+        let wrapped_user_set = a.wrapped_socks_user.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let wrapped_pass_set = a.wrapped_socks_pass.as_deref().is_some_and(|s| !s.is_empty());
+        if wrapped_user_set ^ wrapped_pass_set {
             return Err(anyhow!("--wrapped-socks-user and --wrapped-socks-pass must both be set or both empty"));
+        }
+        // A missing/legacy flag always resolves to SOCKS5, so every existing
+        // command line keeps its previous behavior.
+        let protocol = ProxyProtocol::parse(&a.proxy_protocol)
+            .with_context(|| format!("invalid --proxy-protocol {:?}", a.proxy_protocol))?;
+        a.proxy_protocol = protocol.as_str().to_owned();
+        if protocol != ProxyProtocol::Socks5 && (wrapped_host_set || wrapped_user_set || wrapped_pass_set) {
+            return Err(anyhow!("wrapped SOCKS is only supported with --proxy-protocol socks5"));
+        }
+        if protocol == ProxyProtocol::Socks4 && a.socks_pass.as_deref().is_some_and(|pass| !pass.is_empty()) {
+            return Err(anyhow!("SOCKS4 uses --socks-user as its user ID and does not support --socks-pass"));
+        }
+        if protocol.supports_tls_name() {
+            match (&a.socks_user, &a.socks_pass) {
+                (None, None) => {}
+                (Some(user), Some(pass)) => crate::upstream::validate_basic_auth(user, pass)?,
+                _ => return Err(anyhow!("HTTP proxies require both --socks-user and --socks-pass for Basic authentication")),
+            }
+        }
+        if let Some(name) = a.proxy_tls_name.as_deref() {
+            if !protocol.supports_tls_name() {
+                return Err(anyhow!("--proxy-tls-name requires --proxy-protocol http, h2 or h3"));
+            }
+            let name = name.trim();
+            if !name.is_empty() && rustls::pki_types::ServerName::try_from(name).is_err() {
+                return Err(anyhow!("--proxy-tls-name must be a bare hostname or IP address"));
+            }
+            a.proxy_tls_name = Some(name.to_owned());
         }
         a.validate_priority_zero_mode()?;
         if !a.socks_ports().is_empty() && a.socks_hosts().is_empty() {
-            return Err(anyhow!("--socks-host is required when --socks-port contains SOCKS5 backend ports"));
+            return Err(anyhow!("--socks-host is required when --socks-port contains backend ports"));
         }
         if a.non_root {
             a.validate_non_root()?;
         }
-        Ok(a)
+        Ok(self)
     }
 
     fn validate_non_root(&self) -> Result<()> {
@@ -306,6 +349,22 @@ impl Args {
             .collect()
     }
 
+    pub fn socks4_upstream(&self) -> bool {
+        self.proxy_protocol == "socks4"
+    }
+
+    pub fn upstream_supports_udp(&self) -> bool {
+        crate::upstream::ProxyProtocol::parse(&self.proxy_protocol).is_ok_and(|p| p.supports_udp())
+    }
+
+    pub fn backend_auth(&self) -> Option<(String, String)> {
+        match (&self.socks_user, &self.socks_pass) {
+            (Some(user), _) if self.socks4_upstream() => Some((user.clone(), String::new())),
+            (Some(user), Some(pass)) => Some((user.clone(), pass.clone())),
+            _ => None,
+        }
+    }
+
     pub fn wrapped_socks_auth(&self) -> Option<(String, String)> {
         match (self.wrapped_socks_user.clone(), self.wrapped_socks_pass.clone()) {
             (Some(u), Some(p)) if !u.trim().is_empty() && !p.is_empty() => Some((u.trim().to_string(), p)),
@@ -346,4 +405,82 @@ fn is_root_owned_runtime_path(raw: &str) -> bool {
         || path == ROOT_TOKEN_FILE
         || path.starts_with("/data/adb/")
         || path.starts_with("/data/local/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legacy_argv() -> Vec<&'static str> {
+        vec!["t2s", "--socks-host", "127.0.0.1", "--socks-port", "1080"]
+    }
+
+    #[test]
+    fn legacy_invocation_without_protocol_stays_socks5() {
+        let args = Args::parse_from(legacy_argv());
+        assert_eq!(args.proxy_protocol, "socks5");
+        assert!(args.proxy_tls_name.is_none());
+        assert_eq!(args.socks_hosts(), vec!["127.0.0.1".to_string()]);
+        assert_eq!(args.socks_ports(), vec![1080]);
+    }
+
+    #[test]
+    fn new_protocol_flag_is_accepted() {
+        for (raw, expected) in [
+            ("socks5", "socks5"),
+            ("socks4", "socks4"),
+            ("http", "http"),
+            ("h2", "h2"),
+            ("h3", "h3"),
+        ] {
+            let mut argv = legacy_argv();
+            argv.extend_from_slice(&["--proxy-protocol", raw]);
+            let args = Args::parse_from(argv);
+            assert_eq!(args.proxy_protocol, expected);
+        }
+    }
+
+    #[test]
+    fn tls_name_and_credentials_stay_independent() {
+        let mut argv = legacy_argv();
+        argv.extend_from_slice(&[
+            "--proxy-protocol", "h2",
+            "--proxy-tls-name", "proxy.example.com",
+            "--socks-user", "user",
+            "--socks-pass", "pass",
+        ]);
+        let args = Args::parse_from(argv);
+        assert_eq!(args.proxy_protocol, "h2");
+        assert_eq!(args.proxy_tls_name.as_deref(), Some("proxy.example.com"));
+        assert_eq!(args.socks_user.as_deref(), Some("user"));
+        assert_eq!(args.socks_pass.as_deref(), Some("pass"));
+    }
+
+    #[test]
+    fn socks4a_normalizes_and_uses_user_id_without_password() {
+        let mut argv = legacy_argv();
+        argv.extend(["--proxy-protocol", "socks4a", "--socks-user", "operator"]);
+        let args = Args::parse_from(&argv).validate().unwrap();
+        assert!(args.socks4_upstream());
+        assert_eq!(args.backend_auth(), Some(("operator".to_owned(), String::new())));
+        assert!(!args.upstream_supports_udp());
+        argv.extend(["--socks-pass", "ignored"]);
+        assert!(Args::parse_from(argv).validate().is_err());
+    }
+
+    #[test]
+    fn wrapper_and_tls_flags_must_match_upstream() {
+        let mut argv = legacy_argv();
+        argv.extend(["--proxy-protocol", "h3", "--wrapped-socks-host", "localhost", "--wrapped-socks-port", "1081"]);
+        assert!(Args::parse_from(argv).validate().is_err());
+
+        let mut argv = legacy_argv();
+        argv.extend(["--proxy-tls-name", "proxy.test"]);
+        assert!(Args::parse_from(&argv).validate().is_err());
+        argv.extend(["--proxy-protocol", "http"]);
+        assert!(Args::parse_from(&argv).validate().is_ok());
+        let mut argv = legacy_argv();
+        argv.extend(["--proxy-protocol", "http", "--proxy-tls-name", "proxy.test:443"]);
+        assert!(Args::parse_from(argv).validate().is_err());
+    }
 }

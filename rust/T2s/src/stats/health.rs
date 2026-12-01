@@ -88,12 +88,15 @@ async fn probe_backend_once(
     probe_mode: ProbeMode,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
+    cfg: &crate::upstream::UpstreamConfig,
 ) -> (Option<String>, Option<f64>, Option<f64>, Option<u32>) {
-    let socks_ping_ms = check_backend_rtt(backend, timeout, auth.clone(), wrapper, wrapper_auth.clone()).await;
-    let mut err = if socks_ping_ms.is_some() { None } else { Some("connect/greeting/auth failed".to_string()) };
-    let full_internet_probe = probe_mode == ProbeMode::Full && backend_requires_full_internet_probe(backend);
+    let (socks_ping_ms, mut err) = match check_backend_rtt(backend, timeout, auth.clone(), wrapper, wrapper_auth.clone(), cfg).await {
+        Ok(rtt) => (Some(rtt), None),
+        Err(error) => (None, Some(format!("proxy transport probe failed: {error:#}"))),
+    };
+    let full_internet_probe = probe_mode == ProbeMode::Full && backend_requires_full_internet_probe(backend, cfg.protocol);
     let internet_ping_ms = if socks_ping_ms.is_some() && full_internet_probe {
-        let summary = check_internet_via_backend(backend, timeout, auth, wrapper, wrapper_auth).await;
+        let summary = check_internet_via_backend(backend, timeout, auth, wrapper, wrapper_auth, cfg).await;
         if summary.ok {
             summary.best_ping_ms
         } else {
@@ -107,8 +110,107 @@ async fn probe_backend_once(
     (err, socks_ping_ms, internet_ping_ms, ttl)
 }
 
-fn backend_requires_full_internet_probe(backend: SocketAddr) -> bool {
-    backend.ip().is_loopback()
+fn backend_requires_full_internet_probe(backend: SocketAddr, protocol: crate::upstream::ProxyProtocol) -> bool {
+    // Only the SOCKS5 greeting checks proxy authentication without actually
+    // opening a tunnel. TCP/TLS, PING ACK and SETTINGS prove transport only.
+    protocol != crate::upstream::ProxyProtocol::Socks5 || backend.ip().is_loopback()
+}
+
+#[cfg(test)]
+mod proxy_health_tests {
+    use super::*;
+    use crate::upstream::{ProxyProtocol, UpstreamConfig};
+    use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+
+    async fn read_connect_request(stream: &mut TcpStream) -> Result<()> {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await?);
+        }
+        assert!(head.starts_with(b"CONNECT "));
+        Ok(())
+    }
+
+    #[test]
+    fn remote_transport_success_is_not_enough_to_verify_a_connect_proxy() -> Result<()> {
+        let remote: SocketAddr = "192.0.2.1:443".parse()?;
+        assert!(!backend_requires_full_internet_probe(remote, ProxyProtocol::Socks5));
+        for protocol in [ProxyProtocol::Socks4, ProxyProtocol::HttpConnect, ProxyProtocol::Http2Connect, ProxyProtocol::Http3Connect] {
+            assert!(backend_requires_full_internet_probe(remote, protocol));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn transport_probe_does_not_hide_connect_auth_failure() -> Result<()> {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let backend = listener.local_addr()?;
+        let config = UpstreamConfig { protocol: ProxyProtocol::HttpConnect, ..Default::default() };
+        let timeout = Duration::from_secs(2);
+        let server = async {
+            drop(listener.accept().await?); // TCP probe, no CONNECT yet
+            let (mut stream, _) = listener.accept().await?;
+            read_connect_request(&mut stream).await?;
+            stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await?;
+            Ok::<(), anyhow::Error>(())
+        };
+        let probe = probe_backend_once(backend, timeout, None, None, ProbeMode::Full, None, None, &config);
+        let (served, (error, transport_rtt, internet_rtt, _)) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(server, probe) }).await?;
+        served?;
+        assert!(transport_rtt.is_some());
+        assert!(internet_rtt.is_none());
+        assert!(error.unwrap_or_default().contains("407"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn removing_backend_during_probe_does_not_update_the_next_backend() -> Result<()> {
+        let loopback = std::net::Ipv4Addr::LOCALHOST;
+        let listener = TcpListener::bind((loopback, 0)).await?;
+        let other = TcpListener::bind((loopback, 0)).await?;
+        let backend = listener.local_addr()?;
+        let other_addr = other.local_addr()?;
+        let ports = format!("{},{}", backend.port(), other_addr.port());
+        let fixture = crate::test_support::TestState::new(&["--proxy-protocol", "http", "--socks-port", &ports], "[]").await?;
+        let state = &fixture.state;
+        let before = state.backends.lock().snapshot()[1].last_error.clone();
+        let server = async {
+            drop(listener.accept().await?);
+            let (mut stream, _) = listener.accept().await?;
+            read_connect_request(&mut stream).await?;
+            state.backends.lock().remove(backend);
+            stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await?;
+            Ok::<(), anyhow::Error>(())
+        };
+        let probe = refresh_backend_once(state.clone(), backend, Duration::from_secs(2), None, None, ProbeMode::Full);
+        let (served, updated) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(server, probe) }).await?;
+        served?;
+        assert!(!updated);
+        let backends = state.backends.lock().snapshot();
+        assert_eq!(backends.len(), 1);
+        assert_eq!(backends[0].addr, other_addr.to_string());
+        assert_eq!(backends[0].state, BackendState::Red);
+        assert_eq!(backends[0].last_error, before);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn tunnel_probe_checks_the_tls_record_header() -> Result<()> {
+        let target = TargetAddr::Ip("127.0.0.1:443".parse()?);
+        for (reply, usable) in [(b"HTTP/1.1 Error".as_slice(), false), (b"\x16\x03\x03\x00\x01\x02".as_slice(), true)] {
+            let (mut client, mut proxy) = tokio::io::duplex(1024);
+            let respond = async {
+                let mut hello = vec![0; build_tls_client_hello(None).len()];
+                proxy.read_exact(&mut hello).await?;
+                assert_eq!(hello[0], 0x16);
+                proxy.write_all(reply).await
+            };
+            let (result, verified) = tokio::join!(respond, verify_backend_data_plane(&mut client, &target, Duration::from_secs(1)));
+            result?;
+            assert_eq!(verified, usable);
+        }
+        Ok(())
+    }
 }
 
 fn direct_internet_enabled(state: &crate::AppState) -> bool {
@@ -142,10 +244,7 @@ async fn refresh_direct_internet_once_unlocked(state: crate::AppState, timeout: 
 }
 
 fn global_backend_auth(args: &Args) -> Option<(String, String)> {
-    match (args.socks_user.clone(), args.socks_pass.clone()) {
-        (Some(u), Some(p)) => Some((u, p)),
-        _ => None,
-    }
+    args.backend_auth()
 }
 
 pub fn health_timeout(state: &crate::AppState) -> Duration {
@@ -211,43 +310,64 @@ pub async fn maybe_sample_internet_ttl_for_ui(state: &crate::AppState) -> Option
     }
 }
 
-async fn refresh_backend_index_once(
+async fn refresh_backend_once(
     state: crate::AppState,
-    idx: usize,
+    backend: SocketAddr,
     timeout: Duration,
     internet_ttl: Option<u32>,
     auth: Option<(String, String)>,
     probe_mode: ProbeMode,
 ) -> bool {
-    let backend = {
+    let global_auth = global_backend_auth(&state.args);
+    {
         let b = state.backends.lock();
-        b.addr_at(idx)
-    };
-
-    let Some(backend) = backend else { return false; };
+        let Some(idx) = b.index_for_addr(backend) else { return false; };
+        if b.effective_auth_at(idx, global_auth.as_ref()) != auth {
+            return false;
+        }
+    }
 
     let wrapper = state.wrapped_socks_addr;
     let wrapper_auth = state.args.wrapped_socks_auth();
+    let cfg = match crate::upstream_config(&state.args, auth.clone()) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            tracing::warn!("invalid upstream protocol configuration: {:#}", e);
+            return false;
+        }
+    };
     let (err, socks_ping_ms, internet_ping_ms, ttl) =
-        probe_backend_once(backend, timeout, auth.clone(), internet_ttl, probe_mode, wrapper, wrapper_auth).await;
+        probe_backend_once(backend, timeout, auth.clone(), internet_ttl, probe_mode, wrapper, wrapper_auth, &cfg).await;
 
     let udp_routing_enabled = state.tproxy_enabled || state.args.non_root;
-    let udp_probe_supported = udp_routing_enabled && state.wrapped_socks_addr.is_none();
+    // Only SOCKS5 defines UDP ASSOCIATE. CONNECT-style proxy protocols carry
+    // TCP streams and must never be advertised as UDP-capable backends.
+    let udp_probe_supported = udp_routing_enabled
+        && state.wrapped_socks_addr.is_none()
+        && cfg.protocol.supports_udp();
     let udp_ping_ms = if udp_probe_supported && socks_ping_ms.is_some() {
         crate::socks5::check_udp_associate(backend, auth.clone(), timeout.min(Duration::from_secs(3))).await
     } else { None };
-    let udp_err = if udp_routing_enabled && state.wrapped_socks_addr.is_some() {
+    let udp_err = if udp_routing_enabled && !cfg.protocol.supports_udp() {
+        Some("upstream proxy protocol supports only TCP".to_string())
+    } else if udp_routing_enabled && state.wrapped_socks_addr.is_some() {
         Some("UDP ASSOCIATE through wrapped SOCKS is unsupported; UDP will use direct fallback".to_string())
     } else if udp_probe_supported && socks_ping_ms.is_some() && udp_ping_ms.is_none() {
         Some("SOCKS5 UDP data-plane probe failed or unsupported".to_string())
     } else { None };
 
     let mut b = state.backends.lock();
+    // The API can add/remove backends while we await network I/O. An index
+    // from before the probe may now refer to an unrelated proxy.
+    let Some(idx) = b.index_for_addr(backend) else { return false; };
+    if b.effective_auth_at(idx, global_auth.as_ref()) != auth {
+        return false;
+    }
     let before_any_healthy = b.any_healthy();
     let before_any_green = b.any_green();
     let before_state = b.raw_state_at(idx);
-    let simple_success_is_green = !backend_requires_full_internet_probe(backend);
-    let full_probe = probe_mode == ProbeMode::Full && backend_requires_full_internet_probe(backend);
+    let simple_success_is_green = !backend_requires_full_internet_probe(backend, cfg.protocol);
+    let full_probe = probe_mode == ProbeMode::Full && !simple_success_is_green;
     let mut changed = b.update(idx, socks_ping_ms.is_some(), err, socks_ping_ms, internet_ping_ms, ttl, full_probe, simple_success_is_green);
     if udp_routing_enabled { changed |= b.update_udp(idx, udp_ping_ms, udp_err); }
     let after_state = b.raw_state_at(idx);
@@ -327,16 +447,14 @@ pub async fn refresh_backends_once(state: crate::AppState, timeout: Duration) {
 async fn refresh_backends_with_limit(state: crate::AppState, timeout: Duration, force_full_all: bool) {
     let _guard = state.runtime.refresh_lock.lock().await;
     let global_auth = global_backend_auth(&state.args);
-    let refresh_plan: Vec<(usize, Option<(String, String)>, ProbeMode)> = {
+    let refresh_plan = {
         let b = state.backends.lock();
         let now = now_ts();
         let no_green_recovery = !b.any_green();
         let mut full_idx: Option<usize> = None;
         let mut plan = Vec::with_capacity(b.len());
         for idx in 0..b.len() {
-            if b.addr_at(idx).is_none() {
-                continue;
-            }
+            let Some(backend) = b.addr_at(idx) else { continue; };
             let probe_mode = if no_green_recovery || force_full_all {
                 ProbeMode::Full
             } else if full_idx.is_none() {
@@ -348,17 +466,17 @@ async fn refresh_backends_with_limit(state: crate::AppState, timeout: Duration, 
             } else {
                 ProbeMode::Light
             };
-            plan.push((idx, b.effective_auth_at(idx, global_auth.as_ref()), probe_mode));
+            plan.push((backend, b.effective_auth_at(idx, global_auth.as_ref()), probe_mode));
         }
         plan
     };
 
     use futures::stream::{self, StreamExt};
     stream::iter(refresh_plan)
-        .map(|(idx, auth, probe_mode)| {
+        .map(|(backend, auth, probe_mode)| {
             let st = state.clone();
             async move {
-                let _ = refresh_backend_index_once(st, idx, timeout, None, auth, probe_mode).await;
+                let _ = refresh_backend_once(st, backend, timeout, None, auth, probe_mode).await;
             }
         })
         .buffer_unordered(PROBE_PARALLELISM)
@@ -375,15 +493,15 @@ async fn refresh_backends_with_limit(state: crate::AppState, timeout: Duration, 
 async fn refresh_plan_parallel(
     state: crate::AppState,
     timeout: Duration,
-    plan: Vec<(usize, Option<(String, String)>)>,
+    plan: Vec<(SocketAddr, Option<(String, String)>)>,
     probe_mode: ProbeMode,
 ) {
     use futures::stream::{self, StreamExt};
     stream::iter(plan)
-        .map(|(idx, auth)| {
+        .map(|(backend, auth)| {
             let st = state.clone();
             async move {
-                let _ = refresh_backend_index_once(st, idx, timeout, None, auth, probe_mode).await;
+                let _ = refresh_backend_once(st, backend, timeout, None, auth, probe_mode).await;
             }
         })
         .buffer_unordered(PROBE_PARALLELISM)
@@ -437,18 +555,18 @@ async fn network_change_sweep_once(state: crate::AppState) {
 pub async fn refresh_one_backend_once_rr(state: crate::AppState, timeout: Duration) -> bool {
     let _guard = state.runtime.refresh_lock.lock().await;
     let global_auth = global_backend_auth(&state.args);
-    let (idx, probe_mode, auth) = {
+    let (backend, probe_mode, auth) = {
         let mut b = state.backends.lock();
         let idx = b.next_check_index_active_first(ACTIVE_BACKEND_WINDOW_SECS, AUDIT_BACKEND_EVERY);
         let Some(idx) = idx else { return false; };
+        let Some(backend) = b.addr_at(idx) else { return false; };
         let now = now_ts();
         let probe_mode = choose_probe_mode(&b, idx, now, false);
         let auth = b.effective_auth_at(idx, global_auth.as_ref());
-        (Some(idx), probe_mode, auth)
+        (backend, probe_mode, auth)
     };
 
-    let Some(idx) = idx else { return false; };
-    refresh_backend_index_once(state.clone(), idx, timeout, None, auth, probe_mode).await
+    refresh_backend_once(state.clone(), backend, timeout, None, auth, probe_mode).await
 }
 
 pub fn spawn_all_green_failure_recheck(state: crate::AppState, reason: String) {
@@ -495,20 +613,20 @@ async fn all_green_failure_recheck_once(state: crate::AppState, reason: String) 
 
     // Parallel sweep: walking stale-GREEN backends one by one used to cost
     // N x timeout right when every second of downtime hurts.
-    let before: Vec<(usize, SocketAddr, Option<BackendState>)> = plan
+    let before: Vec<_> = plan
         .iter()
-        .map(|(idx, backend, _)| (*idx, *backend, state.backends.lock().raw_state_at(*idx)))
+        .map(|(_, backend, _)| (*backend, state.backends.lock().raw_state_for_addr(*backend)))
         .collect();
     refresh_plan_parallel(
         state.clone(),
         timeout,
-        plan.into_iter().map(|(idx, _backend, auth)| (idx, auth)).collect(),
+        plan.into_iter().map(|(_, backend, auth)| (backend, auth)).collect(),
         ProbeMode::Full,
     )
     .await;
-    for (idx, backend, before_state) in before {
-        let after_state = state.backends.lock().raw_state_at(idx);
-        if before_state == Some(BackendState::Green) && after_state != Some(BackendState::Green) {
+    for (backend, before_state) in before {
+        let after_state = state.backends.lock().raw_state_for_addr(backend);
+        if before_state == Some(BackendState::Green) && matches!(after_state, Some(BackendState::Red | BackendState::Yellow)) {
             tracing::debug!(
                 "aggregate all-GREEN connect failure confirmed backend {} stale ({:?} -> {:?})",
                 backend,
@@ -552,25 +670,27 @@ async fn suspect_backend_recheck_once(state: crate::AppState, backend: SocketAdd
     let global_auth = global_backend_auth(&state.args);
     let choice = {
         let b = state.backends.lock();
-        b.index_for_addr(backend).map(|idx| (idx, b.effective_auth_at(idx, global_auth.as_ref())))
+        b.index_for_addr(backend).map(|idx| b.effective_auth_at(idx, global_auth.as_ref()))
     };
-    let Some((idx, auth)) = choice else {
+    let Some(auth) = choice else {
         state.runtime.leave_suspect_recheck();
         return;
     };
 
     tracing::debug!("backend {} suspect runtime failure; forcing full recheck: {}", backend, reason);
-    let _ = refresh_backend_index_once(state.clone(), idx, timeout, None, auth, ProbeMode::Full).await;
+    let _ = refresh_backend_once(state.clone(), backend, timeout, None, auth, ProbeMode::Full).await;
 
     // If this backend was the only GREEN route and the full recheck confirmed the
     // loss, sweep other backends immediately so failover does not wait for the
     // normal quiet/idle health cadence.
     if !state.backends.lock().any_green() {
-        let followup: Vec<(usize, Option<(String, String)>)> = {
+        let followup = {
             let b = state.backends.lock();
             (0..b.len())
-                .filter(|other_idx| *other_idx != idx && b.addr_at(*other_idx).is_some())
-                .map(|other_idx| (other_idx, b.effective_auth_at(other_idx, global_auth.as_ref())))
+                .filter_map(|idx| {
+                    let addr = b.addr_at(idx)?;
+                    (addr != backend).then(|| (addr, b.effective_auth_at(idx, global_auth.as_ref())))
+                })
                 .collect()
         };
         // Parallel: the suspect followup sweep is exactly the "probing stage by
@@ -596,7 +716,9 @@ pub async fn burst_recheck_one_backend(state: crate::AppState) -> bool {
             // with a full probe. This includes Red: a Red backend may recover
             // directly to Green when SOCKS and Internet return.
             // The ladder cadence itself (2s / 5s / 15s) remains the safety limiter.
-            b.choose_burst_recheck_indices(global_auth.as_ref(), true)
+            b.choose_burst_recheck_indices(global_auth.as_ref(), true).into_iter()
+                .filter_map(|(idx, auth)| b.addr_at(idx).map(|addr| (addr, auth)))
+                .collect::<Vec<_>>()
         };
         if plan.is_empty() {
             return false;
@@ -675,11 +797,10 @@ pub async fn refresh_backends_for_ui(state: crate::AppState, timeout: Duration) 
     let _guard = state.runtime.refresh_lock.lock().await;
     let internet_ttl = maybe_sample_internet_ttl_for_ui(&state).await;
     let global_auth = global_backend_auth(&state.args);
-    let refresh_plan: Vec<(usize, Option<(String, String)>)> = {
+    let refresh_plan: Vec<_> = {
         let b = state.backends.lock();
         (0..b.len())
-            .filter(|idx| b.addr_at(*idx).is_some())
-            .map(|idx| (idx, b.effective_auth_at(idx, global_auth.as_ref())))
+            .filter_map(|idx| b.addr_at(idx).map(|addr| (addr, b.effective_auth_at(idx, global_auth.as_ref()))))
             .collect()
     };
 
@@ -687,10 +808,10 @@ pub async fn refresh_backends_for_ui(state: crate::AppState, timeout: Duration) 
     // this endpoint, so the sweep latency directly gates their recovery.
     use futures::stream::{self, StreamExt};
     stream::iter(refresh_plan)
-        .map(|(idx, auth)| {
+        .map(|(backend, auth)| {
             let st = state.clone();
             async move {
-                let _ = refresh_backend_index_once(st, idx, timeout, internet_ttl, auth, ProbeMode::Full).await;
+                let _ = refresh_backend_once(st, backend, timeout, internet_ttl, auth, ProbeMode::Full).await;
             }
         })
         .buffer_unordered(PROBE_PARALLELISM)
@@ -884,48 +1005,54 @@ async fn probe_one_target(
     auth: Option<(String, String)>,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
-) -> Option<f64> {
+    cfg: &crate::upstream::UpstreamConfig,
+) -> Result<f64> {
     let start = Instant::now();
-    let connect = if let Some(wrapper) = wrapper {
-        crate::socks5::connect_via_socks5_wrapped_with_purpose(
-            wrapper,
-            backend,
-            target.clone(),
-            wrapper_auth,
-            auth,
-            timeout,
-            crate::coord::DialPurpose::BackgroundHealth,
-        ).await
+    let purpose = crate::coord::DialPurpose::BackgroundHealth;
+    let connect = if cfg.protocol == crate::upstream::ProxyProtocol::Socks5 {
+        if let Some(wrapper) = wrapper {
+            crate::socks5::connect_via_socks5_wrapped_with_purpose(
+                wrapper,
+                backend,
+                target.clone(),
+                wrapper_auth,
+                auth,
+                timeout,
+                purpose,
+            ).await.map(crate::upstream::UpstreamStream::Tcp)
+        } else {
+            crate::socks5::connect_via_socks5_with_purpose(
+                backend,
+                target.clone(),
+                auth,
+                timeout,
+                purpose,
+            ).await.map(crate::upstream::UpstreamStream::Tcp)
+        }
     } else {
-        crate::socks5::connect_via_socks5_with_purpose(
-            backend,
-            target.clone(),
-            auth,
-            timeout,
-            crate::coord::DialPurpose::BackgroundHealth,
-        ).await
+        crate::upstream::connect_upstream(backend, target.clone(), cfg, timeout, purpose).await
     };
-    let mut stream = match connect {
-        Ok(stream) => stream,
-        Err(_) => return None,
-    };
+    let mut stream = connect?;
 
     // A SOCKS5 CONNECT success only means the local proxy accepted the request.
     // Some backends (notably sing-box with a dead upstream) can return
     // "request granted" and then immediately close/drop the data plane.  Treat
     // Internet as available only after the remote side answers real TLS data.
     if verify_backend_data_plane(&mut stream, &target, timeout).await {
-        Some(start.elapsed().as_secs_f64() * 1000.0)
+        Ok(start.elapsed().as_secs_f64() * 1000.0)
     } else {
-        None
+        Err(anyhow!("no TLS response through the proxy tunnel"))
     }
 }
 
-async fn verify_backend_data_plane(
-    stream: &mut TcpStream,
+async fn verify_backend_data_plane<S>(
+    stream: &mut S,
     target: &TargetAddr,
     timeout: Duration,
-) -> bool {
+) -> bool
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let probe_timeout = timeout.min(Duration::from_millis(1500)).max(Duration::from_millis(700));
@@ -935,15 +1062,22 @@ async fn verify_backend_data_plane(
     };
     let hello = build_tls_client_hello(sni);
 
-    if tokio::time::timeout(probe_timeout, stream.write_all(&hello)).await.is_err() {
+    let send = async {
+        stream.write_all(&hello).await?;
+        stream.flush().await
+    };
+    if !matches!(tokio::time::timeout(probe_timeout, send).await, Ok(Ok(()))) {
         return false;
     }
 
-    let mut first = [0u8; 1];
-    match tokio::time::timeout(probe_timeout, stream.read_exact(&mut first)).await {
-        Ok(Ok(_)) => true,
-        _ => false,
-    }
+    let mut header = [0u8; 5];
+    // A proxy may claim CONNECT success and send a plaintext error page. Do
+    // not count arbitrary bytes as a reply to a TLS ClientHello.
+    matches!(tokio::time::timeout(probe_timeout, stream.read_exact(&mut header)).await, Ok(Ok(_)))
+        && matches!(header[0], 0x15 | 0x16) // TLS alert or handshake
+        && header[1] == 0x03
+        && matches!(header[2], 0x01..=0x03)
+        && (1..=16_384).contains(&u16::from_be_bytes([header[3], header[4]]))
 }
 
 fn build_tls_client_hello(sni: Option<&str>) -> Vec<u8> {
@@ -1027,28 +1161,19 @@ async fn first_successful_probe(
     backend: SocketAddr,
     timeout: Duration,
     auth: Option<(String, String)>,
-    targets: Vec<TargetAddr>,
-    stop_after: usize,
+    targets: impl IntoIterator<Item = TargetAddr>,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
-) -> (usize, Option<f64>) {
-    let mut ok_count = 0usize;
-    let mut best: Option<f64> = None;
-
+    cfg: &crate::upstream::UpstreamConfig,
+) -> Result<f64> {
+    let mut last_error = None;
     for target in targets {
-        if let Some(ping_ms) = probe_one_target(backend, target, timeout, auth.clone(), wrapper, wrapper_auth.clone()).await {
-            ok_count += 1;
-            best = Some(match best {
-                Some(prev) => prev.min(ping_ms),
-                None => ping_ms,
-            });
-            if ok_count >= stop_after {
-                break;
-            }
+        match probe_one_target(backend, target, timeout, auth.clone(), wrapper, wrapper_auth.clone(), cfg).await {
+            Ok(rtt) => return Ok(rtt),
+            Err(error) => last_error = Some(error),
         }
     }
-
-    (ok_count, best)
+    Err(last_error.unwrap_or_else(|| anyhow!("no probe target configured")))
 }
 
 pub async fn proxy_enforce_loop(state: crate::AppState) {
@@ -1274,23 +1399,27 @@ pub async fn proxy_enforce_loop(state: crate::AppState) {
 }
 
 
-/// Best-effort RTT to SOCKS backend: TCP connect + SOCKS greeting.
-///
-/// Returns RTT in ms.
+/// RTT to the proxy transport, preserving failures for the status panel.
 async fn check_backend_rtt(
     backend: SocketAddr,
     timeout: Duration,
     auth: Option<(String, String)>,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
-) -> Option<f64> {
+    cfg: &crate::upstream::UpstreamConfig,
+) -> Result<f64> {
     let start = Instant::now();
-    let res = if let Some(wrapper) = wrapper {
-        crate::socks5::connect_to_socks5_server_wrapped(wrapper, backend, wrapper_auth, auth, timeout).await
+    let res = if cfg.protocol == crate::upstream::ProxyProtocol::Socks5 {
+        if let Some(wrapper) = wrapper {
+            crate::socks5::connect_to_socks5_server_wrapped(wrapper, backend, wrapper_auth, auth, timeout).await.map(|_| ())
+        } else {
+            crate::socks5::connect_to_socks5_server(backend, auth, timeout).await.map(|_| ())
+        }
     } else {
-        crate::socks5::connect_to_socks5_server(backend, auth, timeout).await
+        crate::upstream::probe_upstream(backend, cfg, timeout, crate::coord::DialPurpose::BackgroundHealth).await
     };
-    res.ok().map(|_| start.elapsed().as_secs_f64() * 1000.0)
+    res?;
+    Ok(start.elapsed().as_secs_f64() * 1000.0)
 }
 async fn check_internet_via_backend(
     backend: SocketAddr,
@@ -1298,6 +1427,7 @@ async fn check_internet_via_backend(
     auth: Option<(String, String)>,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
+    cfg: &crate::upstream::UpstreamConfig,
 ) -> InternetProbeSummary {
     // Keep detailed validation energy-efficient: one strict data-plane probe.
     // SOCKS CONNECT alone is not enough; the remote side must answer our TLS
@@ -1307,28 +1437,19 @@ async fn check_internet_via_backend(
         .min(Duration::from_millis(1500))
         .max(Duration::from_millis(700));
 
-    let targets = vec![
-        TargetAddr::Ip(SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)), 443)),
-    ];
-
-    let (ok_count, best_ping_ms) = first_successful_probe(
+    let target = TargetAddr::Ip(SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)), 443));
+    match first_successful_probe(
         backend,
         per_probe_timeout,
         auth,
-        targets,
-        1,
+        [target],
         wrapper,
         wrapper_auth,
-    ).await;
-
-    let ok = ok_count >= 1;
-    let error_summary = if ok {
-        format!("data-plane probe ok ({}/1)", ok_count)
-    } else {
-        format!("data-plane probe failed ({}/1)", ok_count)
-    };
-
-    InternetProbeSummary { ok, best_ping_ms, error_summary }
+        cfg,
+    ).await {
+        Ok(rtt) => InternetProbeSummary { ok: true, best_ping_ms: Some(rtt), error_summary: String::new() },
+        Err(error) => InternetProbeSummary { ok: false, best_ping_ms: None, error_summary: format!("proxy data-plane probe failed: {error:#}") },
+    }
 }
 
 async fn probe_direct_target(target: TargetAddr, timeout: Duration) -> Option<f64> {

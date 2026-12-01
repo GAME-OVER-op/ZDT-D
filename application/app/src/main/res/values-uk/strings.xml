@@ -1122,6 +1122,15 @@ APatch: 10700+</string>
     <string name="myproxy_proto_mode_desc">Виберіть, які протоколи TPROXY перенаправлятиме для цього профілю. Застосується після перезапуску служби.</string>
     <string name="myproxy_proto_mode_tcp">TCP</string>
     <string name="myproxy_proto_mode_tcp_udp">TCP + UDP</string>
+    <string name="myproxy_protocol_title">Протокол апстріму</string>
+    <string name="myproxy_protocol_desc">Виберіть протокол, який t2s використовує для підключення до проксі апстріму. Застосовується після перезапуску служби.</string>
+    <string name="myproxy_protocol_socks5">SOCKS5</string>
+    <string name="myproxy_protocol_socks4">SOCKS4</string>
+    <string name="myproxy_protocol_http">HTTP CONNECT</string>
+    <string name="myproxy_protocol_h2">HTTP/2</string>
+    <string name="myproxy_protocol_h3">HTTP/3</string>
+    <string name="myproxy_tls_name_label">Ім’я сервера TLS</string>
+    <string name="myproxy_tls_name_hint">Ім’я хоста або IP із сертифіката проксі. Якщо поле порожнє, HTTP/1.1 та HTTP/2 передають дані й пароль без шифрування. HTTP/3 завжди використовує TLS і за порожнього поля перевіряє IP проксі.</string>
 
     <string name="tab_opera_args">Аргументи</string>
     <string name="opera_args_api_proxy_title">Проксі API (-api-proxy)</string>

@@ -163,7 +163,7 @@ Both target options must be used together. Supplying only one is an error.
 `t2s` can forward TCP through SOCKS5 (default), SOCKS4/4a, HTTP/1.1 CONNECT,
 HTTP/2 CONNECT and HTTP/3 CONNECT upstreams. Select the protocol with
 `--proxy-protocol socks5|socks4|http|h2|h3` and, for TLS-based HTTP/2 or
-`--proxy-tls-name`. Existing invocations that omit these flags keep the exact
+HTTP/3 upstreams, `--proxy-tls-name`. Existing invocations that omit these flags keep the exact
 SOCKS5 behavior, including wrapped SOCKS5 and UDP ASSOCIATE.
 
 Credentials are shared: `--socks-user`/`--socks-pass` become RFC1929 credentials

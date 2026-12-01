@@ -1,6 +1,5 @@
 mod cli;
 mod coord;
-mod upstream;
 mod peer;
 mod socks5;
 mod transparent;
@@ -11,8 +10,6 @@ mod web;
 mod sniff;
 mod api_runtime;
 mod net_utils;
-#[cfg(test)]
-mod test_support;
 
 use anyhow::{anyhow, Context, Result};
 use cli::{Args, PriorityZeroMode};
@@ -826,9 +823,7 @@ async fn proxy_tcp(
 
     // Proxy with simple throttling on downstream (upstream->client)
     let (mut cr, mut cw) = client.into_split();
-    // A tunneled HTTP/2 / HTTP/3 CONNECT stream is not a TcpStream and has no
-    // into_split(); tokio::io::split works for every UpstreamStream variant.
-    let (mut ur, mut uw) = tokio::io::split(upstream);
+    let (mut ur, mut uw) = upstream.into_split();
     let buf_sz = state.args.buffer_size as usize;
 
     // download limit is runtime-adjustable via web UI (0 = unlimited)
@@ -867,24 +862,18 @@ async fn proxy_tcp(
             };
             if n == 0 { break; }
 
-            let write = async {
-                uw.write_all(&buf[..n]).await?;
-                // HTTPS can buffer encrypted bytes until flushed; the target
-                // may be waiting for this chunk before sending its response.
-                uw.flush().await
-            };
             if let Some(idle_d) = idle {
                 let sleep = idle_sleep.as_mut().expect("idle sleep present");
                 tokio::select! {
                     _ = c1.cancelled() => break,
                     _ = sleep.as_mut() => break,
-                    res = write => res.context("proxy upstream write failed")?,
+                    res = uw.write_all(&buf[..n]) => res.context("proxy upstream write failed")?,
                 }
                 sleep.as_mut().reset(tokio::time::Instant::now() + idle_d);
             } else {
                 tokio::select! {
                     _ = c1.cancelled() => break,
-                    res = write => res.context("proxy upstream write failed")?,
+                    res = uw.write_all(&buf[..n]) => res.context("proxy upstream write failed")?,
                 }
             }
 
@@ -912,22 +901,7 @@ async fn proxy_tcp(
                 st1.backends.lock().add_bytes(b, be_acc);
             }
         }
-        // In HTTP/3 shutdown waits for the relay to send FIN after buffered
-        // data. Do not keep a cancelled or idle connection around for that.
-        if let Some(sleep) = idle_sleep.as_mut() {
-            tokio::select! {
-                biased;
-                _ = uw.shutdown() => {},
-                _ = c1.cancelled() => {},
-                _ = sleep.as_mut() => {},
-            }
-        } else {
-            tokio::select! {
-                biased;
-                _ = uw.shutdown() => {},
-                _ = c1.cancelled() => {},
-            }
-        }
+        let _ = uw.shutdown().await;
         anyhow::Ok(())
     };
 
@@ -1301,27 +1275,14 @@ pub(crate) async fn write_socks5_inbound_bound_reply(
         .context("write SOCKS5 inbound reply")
 }
 
-async fn connect_direct(target: &stats::Target, timeout_s: u32) -> Result<upstream::UpstreamStream> {
+async fn connect_direct(target: &stats::Target, timeout_s: u32) -> Result<tokio::net::TcpStream> {
     let timeout = Duration::from_secs(timeout_s as u64);
     let addr = target.resolve_socket_addr().await?;
     let s = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
         .await
         .context("direct connect timeout")?
         .context("direct connect failed")?;
-    Ok(upstream::UpstreamStream::Tcp(s))
-}
-
-/// Build the upstream protocol configuration for one backend dial. Missing
-/// fields resolve to SOCKS5, so an old invocation is indistinguishable from
-/// the legacy SOCKS5-only behavior.
-fn upstream_config(args: &Args, auth: Option<(String, String)>) -> Result<upstream::UpstreamConfig> {
-    let protocol = upstream::ProxyProtocol::parse(&args.proxy_protocol)?;
-    Ok(upstream::UpstreamConfig {
-        protocol,
-        username: auth.as_ref().map(|(u, _)| u.clone()),
-        password: auth.map(|(_, p)| p),
-        tls_server_name: args.proxy_tls_name.clone(),
-    })
+    Ok(s)
 }
 
 async fn ensure_direct_path_ready(state: &AppState, wait: Duration) -> bool {
@@ -1455,7 +1416,7 @@ async fn connect_socks(
     _observed_domain: Option<&str>,
     state: AppState,
     cid: u64,
-) -> Result<(upstream::UpstreamStream, SocketAddr)> {
+) -> Result<(tokio::net::TcpStream, SocketAddr)> {
     let timeout = Duration::from_secs(state.args.connect_timeout as u64);
 
     let setup_now = state.conns.count_modes(&["pending", "wait_backend", "socks_connecting"]);
@@ -1464,7 +1425,10 @@ async fn connect_socks(
         return Err(anyhow::anyhow!("local socks setup saturated ({}/{})", setup_now, setup_limit));
     }
 
-    let global_auth = state.args.backend_auth();
+    let global_auth = match (state.args.socks_user.clone(), state.args.socks_pass.clone()) {
+        (Some(u), Some(p)) => Some((u, p)),
+        _ => None,
+    };
 
     // Transport target is authoritative. In transparent mode SockAddr comes
     // from SO_ORIGINAL_DST/TPROXY and must never be replaced by sniffed SNI/Host:
@@ -1480,7 +1444,7 @@ async fn connect_socks(
     for _ in 0..max_tries {
         let (backend_idx, backend, auth) = {
             let mut b = state.backends.lock();
-            b.select_rr_with_auth(global_auth.as_ref()).context("no GREEN proxy backends")?
+            b.select_rr_with_auth(global_auth.as_ref()).context("no GREEN SOCKS5 backends")?
         };
 
         if !tried.insert(backend) {
@@ -1498,27 +1462,12 @@ async fn connect_socks(
         state.conns.set_mode(cid, "socks_connecting");
         state.conns.set_backend(cid, Some(backend));
 
-        // A missing config resolves to SOCKS5 and takes the original code path.
-        let cfg = upstream_config(&state.args, auth.clone())?;
-        let attempt = if cfg.protocol == upstream::ProxyProtocol::Socks5 {
-            if let Some(wrapper) = state.wrapped_socks_addr {
-                socks5::connect_via_socks5_wrapped(wrapper, backend, taddr.clone(), state.args.wrapped_socks_auth(), auth, timeout)
-                    .await
-                    .map(upstream::UpstreamStream::Tcp)
-            } else {
-                socks5::connect_via_socks5(backend, taddr.clone(), auth, timeout)
-                    .await
-                    .map(upstream::UpstreamStream::Tcp)
-            }
+        let wrapper = state.wrapped_socks_addr;
+        let wrapper_auth = state.args.wrapped_socks_auth();
+        let attempt = if let Some(wrapper) = wrapper {
+            socks5::connect_via_socks5_wrapped(wrapper, backend, taddr.clone(), wrapper_auth, auth, timeout).await
         } else {
-            upstream::connect_upstream(
-                backend,
-                taddr.clone(),
-                &cfg,
-                timeout,
-                crate::coord::DialPurpose::ForegroundTraffic,
-            )
-            .await
+            socks5::connect_via_socks5(backend, taddr.clone(), auth, timeout).await
         };
         {
             let mut b = state.backends.lock();
@@ -1534,9 +1483,7 @@ async fn connect_socks(
             Err(e) => {
                 state.stats.inc_socks_fail();
                 let err_text = format!("{:#}", e);
-                if e.is::<upstream::BackendFailure>()
-                    || (cfg.protocol == upstream::ProxyProtocol::Socks5 && is_backend_runtime_failure(&err_text))
-                {
+                if is_backend_runtime_failure(&err_text) {
                     let mut b = state.backends.lock();
                     let before_state = b.raw_state_for_addr(backend);
                     if before_state == Some(stats::BackendState::Green) {
@@ -1570,7 +1517,7 @@ async fn connect_socks(
                     }
                 } else {
                     tracing::debug!(
-                        "backend {} target-level proxy failure for cid {} ignored for health: {}",
+                        "backend {} target-level SOCKS failure for cid {} ignored for health: {}",
                         backend,
                         cid,
                         err_text

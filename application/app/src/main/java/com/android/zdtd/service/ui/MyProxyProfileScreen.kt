@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -97,8 +96,6 @@ private data class MyProxyUpstreamUi(
   val wrappedUser: String,
   val wrappedPass: String,
   val protoMode: String = "tcp_udp",
-  val protocol: String = "socks5",
-  val tlsServerName: String = "",
 )
 
 private suspend fun awaitLoadJsonMyProxy(actions: ZdtdActions, path: String): JSONObject? =
@@ -171,18 +168,6 @@ private fun normalizeMyProxyBackendMode(raw: String?): String =
 private fun normalizeMyProxyProtoMode(raw: String?): String =
   if (raw?.trim()?.lowercase() == "tcp") "tcp" else "tcp_udp"
 
-private fun normalizeMyProxyProtocol(raw: String?): String =
-  when (raw?.trim()?.lowercase()) {
-    "socks4", "socks4a" -> "socks4"
-    "http", "http1", "connect", "http-connect", "http_connect" -> "http"
-    "h2", "http2", "h2c", "http2_connect" -> "h2"
-    "h3", "http3", "quic", "http3_connect" -> "h3"
-    else -> "socks5"
-  }
-
-private fun isMyProxyHttpProtocol(protocol: String): Boolean =
-  protocol == "http" || protocol == "h2" || protocol == "h3"
-
 private fun sanitizeMyProxyBackendPriorityInput(raw: String): String = buildString {
   raw.forEach { ch ->
     when {
@@ -230,14 +215,10 @@ private fun buildMyProxyUpstreamJson(
   wrappedUser: String,
   wrappedPass: String,
   protoMode: String,
-  protocol: String,
-  tlsServerName: String,
 ): JSONObject =
   JSONObject()
     .put("host", host)
     .put("proto_mode", normalizeMyProxyProtoMode(protoMode))
-    .put("proxy_protocol", normalizeMyProxyProtocol(protocol))
-    .put("tls_server_name", tlsServerName.trim())
     .put("backend_mode", normalizeMyProxyBackendMode(backendMode))
     .put("backend_priority", if (normalizeMyProxyBackendMode(backendMode) == "priority") backendPriority else "")
     .put("priority_speed_aware", normalizeMyProxyBackendMode(backendMode) == "priority" && prioritySpeedAware)
@@ -276,8 +257,6 @@ private fun parseMyProxyUpstreamUi(obj: JSONObject?): MyProxyUpstreamUi {
     wrappedUser = wrapped?.optString("user", "")?.trim().orEmpty(),
     wrappedPass = wrapped?.optString("pass", "") ?: "",
     protoMode = normalizeMyProxyProtoMode(data?.optString("proto_mode", "tcp_udp")),
-    protocol = normalizeMyProxyProtocol(data?.optString("proxy_protocol", "socks5")),
-    tlsServerName = data?.optString("tls_server_name", "")?.trim().orEmpty(),
   )
 }
 
@@ -459,7 +438,6 @@ private fun FieldHint(text: String) {
 @Composable
 private fun MyProxyProtoModeCard(
   protoMode: String,
-  tcpOnlyUpstream: Boolean,
   onSelect: (String) -> Unit,
 ) {
   val accent = Color(0xFFA855F7)
@@ -520,66 +498,6 @@ private fun MyProxyProtoModeCard(
         }
       }
     }
-    if (tcpOnlyUpstream) FieldHint(stringResource(R.string.myproxy_tcp_only_udp_hint))
-  }
-}
-
-@Composable
-private fun MyProxyProtocolCard(
-  protocol: String,
-  tlsServerName: String,
-  onProtocolChange: (String) -> Unit,
-  onTlsServerNameChange: (String) -> Unit,
-) {
-  val accent = Color(0xFF38BDF8)
-  MyProxySectionCard(
-    title = stringResource(R.string.myproxy_protocol_title),
-    desc = stringResource(R.string.myproxy_protocol_desc),
-    accent = accent,
-    icon = { Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(21.dp)) },
-  ) {
-    val options = listOf(
-      "socks5" to stringResource(R.string.myproxy_protocol_socks5),
-      "socks4" to stringResource(R.string.myproxy_protocol_socks4),
-      "http" to stringResource(R.string.myproxy_protocol_http),
-      "h2" to stringResource(R.string.myproxy_protocol_h2),
-      "h3" to stringResource(R.string.myproxy_protocol_h3),
-    )
-    Surface(
-      shape = RoundedCornerShape(14.dp),
-      color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
-      border = BorderStroke(1.dp, accent.copy(alpha = 0.18f)),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        options.forEach { (value, label) ->
-          FilterChip(
-            selected = protocol == value,
-            onClick = { onProtocolChange(value) },
-            label = { Text(label, maxLines = 1) },
-          )
-        }
-      }
-    }
-    AnimatedVisibility(
-      visible = isMyProxyHttpProtocol(protocol),
-      enter = fadeIn(tween(160)) + expandVertically(animationSpec = tween(180)),
-      exit = fadeOut(tween(120)) + shrinkVertically(animationSpec = tween(150)),
-    ) {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(
-          value = tlsServerName,
-          onValueChange = onTlsServerNameChange,
-          label = { Text(stringResource(R.string.myproxy_tls_name_label)) },
-          modifier = Modifier.fillMaxWidth(),
-          singleLine = true,
-        )
-        FieldHint(stringResource(R.string.myproxy_tls_name_hint))
-      }
-    }
   }
 }
 
@@ -625,16 +543,10 @@ fun MyProxyProfileScreen(
   var prioritySpeedAware by remember(profile) { mutableStateOf(false) }
   var userText by remember(profile) { mutableStateOf("") }
   var passText by remember(profile) { mutableStateOf("") }
-  var proxyProtocol by remember(profile) { mutableStateOf("socks5") }
-  var tlsServerNameText by remember(profile) { mutableStateOf("") }
   var wrappedHostText by remember(profile) { mutableStateOf("") }
   var wrappedPortText by remember(profile) { mutableStateOf("") }
   var wrappedUserText by remember(profile) { mutableStateOf("") }
   var wrappedPassText by remember(profile) { mutableStateOf("") }
-  val selectedProtocol = normalizeMyProxyProtocol(proxyProtocol)
-  val wrappedHasValues = wrappedHostText.isNotBlank() || wrappedPortText.isNotBlank() ||
-    wrappedUserText.isNotBlank() || wrappedPassText.isNotEmpty()
-  val wrappedFieldsEnabled = selectedProtocol == "socks5" || wrappedHasValues
 
   var settingInitialized by remember(profile) { mutableStateOf(false) }
   var proxyInitialized by remember(profile) { mutableStateOf(false) }
@@ -662,8 +574,6 @@ fun MyProxyProfileScreen(
       prioritySpeedAware = parsedProxy.prioritySpeedAware
       userText = parsedProxy.user
       passText = parsedProxy.pass
-      proxyProtocol = parsedProxy.protocol
-      tlsServerNameText = parsedProxy.tlsServerName
       wrappedHostText = parsedProxy.wrappedHost
       wrappedPortText = parsedProxy.wrappedPort?.toString().orEmpty()
       wrappedUserText = parsedProxy.wrappedUser
@@ -695,13 +605,11 @@ fun MyProxyProfileScreen(
     if (ok) syncedSetting = current else showSnack(context.getString(R.string.myproxy_auto_save_failed))
   }
 
-  LaunchedEffect(hostText, proxyPortText, backendMode, backendPriorityText, prioritySpeedAware, userText, passText, proxyProtocol, tlsServerNameText, wrappedHostText, wrappedPortText, wrappedUserText, wrappedPassText, protoMode, proxyInitialized) {
+  LaunchedEffect(hostText, proxyPortText, backendMode, backendPriorityText, prioritySpeedAware, userText, passText, wrappedHostText, wrappedPortText, wrappedUserText, wrappedPassText, protoMode, proxyInitialized) {
     if (!proxyInitialized) return@LaunchedEffect
     delay(700)
     val host = hostText.trim()
     val mode = normalizeMyProxyBackendMode(backendMode)
-    val protocol = selectedProtocol
-    val tlsServerName = if (isMyProxyHttpProtocol(protocol)) tlsServerNameText.trim() else ""
     val ports = normalizeMyProxyPortList(proxyPortText.trim(), allowZeroMarker = mode == "priority")
     val realBackendPorts = ports?.filter { it != 0 }.orEmpty()
     val directOnly = mode == "priority" && ports == listOf(0)
@@ -712,7 +620,7 @@ fun MyProxyProfileScreen(
     }
     val effectivePrioritySpeedAware = mode == "priority" && prioritySpeedAware && !directOnly
     val user = userText.trim()
-    val pass = if (protocol == "socks4") "" else passText
+    val pass = passText
     val wrappedHost = wrappedHostText.trim()
     val wrappedPort = wrappedPortText.trim().toIntOrNull()?.takeIf { it in 1..65535 }
     val wrappedUser = wrappedUserText.trim()
@@ -721,8 +629,7 @@ fun MyProxyProfileScreen(
     if (host.isBlank() && !directOnly) return@LaunchedEffect
     val portsForSave = ports?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
     val priorityForSave = priority ?: return@LaunchedEffect
-    if (protocol != "socks4" && (user.isBlank() xor pass.isBlank())) return@LaunchedEffect
-    if (protocol != "socks5" && wrappedHasValues) return@LaunchedEffect
+    if ((user.isBlank()) xor pass.isBlank()) return@LaunchedEffect
     if (wrappedConfigured && (wrappedHost.isBlank() || wrappedPort == null)) return@LaunchedEffect
     if ((wrappedUser.isBlank()) xor wrappedPass.isBlank()) return@LaunchedEffect
     val current = MyProxyUpstreamUi(
@@ -738,15 +645,13 @@ fun MyProxyProfileScreen(
       wrappedUser = wrappedUser,
       wrappedPass = wrappedPass,
       protoMode = normalizeMyProxyProtoMode(protoMode),
-      protocol = protocol,
-      tlsServerName = tlsServerName,
     )
     if (current == syncedProxy) return@LaunchedEffect
     proxySaving = true
     val ok = awaitSaveJsonMyProxy(
       actions,
       "$basePath/proxy",
-      buildMyProxyUpstreamJson(host, portsForSave, mode, priorityForSave, effectivePrioritySpeedAware, user, pass, wrappedHost, if (wrappedConfigured) wrappedPort else null, wrappedUser, wrappedPass, normalizeMyProxyProtoMode(protoMode), protocol, tlsServerName)
+      buildMyProxyUpstreamJson(host, portsForSave, mode, priorityForSave, effectivePrioritySpeedAware, user, pass, wrappedHost, if (wrappedConfigured) wrappedPort else null, wrappedUser, wrappedPass, normalizeMyProxyProtoMode(protoMode))
     )
     proxySaving = false
     if (ok) {
@@ -1023,29 +928,25 @@ fun MyProxyProfileScreen(
           OutlinedTextField(
             value = userText,
             onValueChange = { userText = it },
-            label = {
-              Text(stringResource(if (selectedProtocol == "socks4") R.string.myproxy_socks4_user_id else R.string.myproxy_user_label))
-            },
+            label = { Text(stringResource(R.string.myproxy_user_label)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
           )
-          if (selectedProtocol != "socks4") {
-            FieldHint(stringResource(R.string.myproxy_user_hint))
-            OutlinedTextField(
-              value = passText,
-              onValueChange = { passText = it },
-              label = { Text(stringResource(R.string.myproxy_pass_label)) },
-              modifier = Modifier.fillMaxWidth(),
-              singleLine = true,
+          FieldHint(stringResource(R.string.myproxy_user_hint))
+          OutlinedTextField(
+            value = passText,
+            onValueChange = { passText = it },
+            label = { Text(stringResource(R.string.myproxy_pass_label)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+          )
+          FieldHint(stringResource(R.string.myproxy_pass_hint))
+          if ((userText.isBlank()) xor passText.isBlank()) {
+            Text(
+              stringResource(R.string.myproxy_credentials_pair_required),
+              color = MaterialTheme.colorScheme.error,
+              style = MaterialTheme.typography.bodySmall,
             )
-            FieldHint(stringResource(R.string.myproxy_pass_hint))
-            if (userText.isBlank() xor passText.isBlank()) {
-              Text(
-                stringResource(R.string.myproxy_credentials_pair_required),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-              )
-            }
           }
         }
       }
@@ -1066,13 +967,9 @@ fun MyProxyProfileScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
           )
-          if (selectedProtocol != "socks5") {
-            FieldHint(stringResource(R.string.myproxy_wrapped_requires_socks5))
-          }
           OutlinedTextField(
             value = wrappedHostText,
             onValueChange = { wrappedHostText = it },
-            enabled = wrappedFieldsEnabled,
             label = { Text(stringResource(R.string.myproxy_wrapped_host_label)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -1081,7 +978,6 @@ fun MyProxyProfileScreen(
             OutlinedTextField(
               value = wrappedPortText,
               onValueChange = { wrappedPortText = it.filter(Char::isDigit).take(5) },
-              enabled = wrappedFieldsEnabled,
               label = { Text(stringResource(R.string.myproxy_wrapped_port_label)) },
               modifier = Modifier.weight(1f),
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1093,7 +989,6 @@ fun MyProxyProfileScreen(
           OutlinedTextField(
             value = wrappedUserText,
             onValueChange = { wrappedUserText = it },
-            enabled = wrappedFieldsEnabled,
             label = { Text(stringResource(R.string.myproxy_wrapped_user_label)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -1101,7 +996,6 @@ fun MyProxyProfileScreen(
           OutlinedTextField(
             value = wrappedPassText,
             onValueChange = { wrappedPassText = it },
-            enabled = wrappedFieldsEnabled,
             label = { Text(stringResource(R.string.myproxy_wrapped_pass_label)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -1130,13 +1024,6 @@ fun MyProxyProfileScreen(
       }
     }
 
-    MyProxyProtocolCard(
-      protocol = selectedProtocol,
-      tlsServerName = tlsServerNameText,
-      onProtocolChange = { proxyProtocol = it },
-      onTlsServerNameChange = { tlsServerNameText = it },
-    )
-
     AnimatedVisibility(
       visible = tproxyEnabled,
       enter = fadeIn(tween(180)) + expandVertically(animationSpec = tween(220)),
@@ -1144,8 +1031,6 @@ fun MyProxyProfileScreen(
     ) {
       MyProxyProtoModeCard(
         protoMode = protoMode,
-        tcpOnlyUpstream = selectedProtocol != "socks5" &&
-          !(backendMode == "priority" && normalizeMyProxyPortList(proxyPortText, allowZeroMarker = true) == listOf(0)),
         onSelect = { protoMode = it },
       )
     }

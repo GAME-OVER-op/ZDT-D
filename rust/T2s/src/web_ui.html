@@ -216,7 +216,7 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     <div class="brand">
       <h1>t2s</h1>
       <div class="muted" id="build_tag"></div>
-      <div class="badge" id="sock_status">Proxies: …</div>
+      <div class="badge" id="sock_status">SOCKS: …</div>
       <div class="badge" id="ws_status">WS: …</div>
     </div>
     <div class="row">
@@ -291,26 +291,19 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     </div>
 
     <div class="card">
-      <h2>Proxy backends</h2>
+      <h2>SOCKS backends</h2>
       <div class="row" style="margin-bottom:10px;">
         <input class="input" id="be_host" placeholder="host / ip" style="flex:1;min-width:140px;">
         <input class="input" id="be_port" placeholder="port" type="number" style="width:110px;">
         <input class="input" id="be_user" placeholder="username (optional)" style="width:180px;">
         <input class="input" id="be_pass" placeholder="password (optional)" type="password" style="width:180px;">
-        <select class="input" id="be_protocol" style="width:120px;" title="Upstream protocol configured for this instance" disabled>
-          <option value="socks5">SOCKS5</option>
-          <option value="socks4">SOCKS4</option>
-          <option value="http">HTTP</option>
-          <option value="h2">HTTP/2</option>
-          <option value="h3">HTTP/3</option>
-        </select>
         <button class="btn secondary" id="btn_add_be">Add</button>
         <button class="btn danger" id="btn_rm_be">Remove</button>
         <div class="muted" id="be_total" style="margin-left:auto;"></div>
       </div>
       <div class="tablewrap">
       <table class="table wide">
-        <thead><tr><th>Backend</th><th>Protocol</th><th>Status</th><th>SOCKS RTT</th><th>Internet RTT</th><th>RTT integrity</th><th>Internet TTL</th><th>Recent speed</th><th>Traffic</th></tr></thead>
+        <thead><tr><th>Backend</th><th>Status</th><th>SOCKS RTT</th><th>Internet RTT</th><th>RTT integrity</th><th>Internet TTL</th><th>Recent speed</th><th>Traffic</th></tr></thead>
         <tbody id="backend_list"></tbody>
       </table>
       </div>
@@ -452,16 +445,12 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
   function setSockStatus(backends){
     const total = backends.length;
     const healthy = backends.filter(b=>b.healthy).length;
-    $('sock_status').textContent = `Proxies: ${healthy}/${total} healthy`;
+    $('sock_status').textContent = `SOCKS: ${healthy}/${total} healthy`;
   }
 
-  function setBackends(backends, protocol){
+  function setBackends(backends){
     const tbody = $('backend_list');
     tbody.innerHTML = '';
-    const protoSelect = $('be_protocol');
-    protoSelect.value = protocol;
-    $('be_user').placeholder = protocol === 'socks4' ? 'User ID (optional)' : 'Username (optional)';
-    $('be_pass').disabled = protocol === 'socks4';
     let sum = 0;
     for(const b of backends){
       sum += Number(b.total_bytes||0);
@@ -483,8 +472,7 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
       if(b.speed_shift_target) st += ' <span class="tag ok">SHIFT</span>';
       const recent = (b.recent_bps==null) ? '' : fmtSpeed(Number(b.recent_bps||0));
       const trf = (b.total_bytes==null) ? '' : fmtBytes(b.total_bytes);
-      const proto = String(b.protocol||'socks5');
-      tr.innerHTML = `<td>${b.addr}</td><td>${proto}</td><td>${st}</td><td>${socks}</td><td>${inet}</td><td>${rtti}</td><td>${ttl}</td><td>${recent}</td><td>${trf}</td>`;
+      tr.innerHTML = `<td>${b.addr}</td><td>${st}</td><td>${socks}</td><td>${inet}</td><td>${rtti}</td><td>${ttl}</td><td>${recent}</td><td>${trf}</td>`;
       tbody.appendChild(tr);
     }
     const totalEl = $('be_total');
@@ -564,7 +552,7 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     setPorts(s.ports || {});
     setDownloadLimit(s.download_limit_mbit);
     setSockStatus(s.backends || []);
-    setBackends(s.backends || [], s.instance?.proxy_protocol || 'socks5');
+    setBackends(s.backends || []);
     setConns(s.conns || []);
     updateSpeeds(s);
   }
@@ -589,7 +577,7 @@ hr.sep{border:0;border-top:1px solid rgba(255,255,255,.06); margin:12px 0}
     const host = $('be_host').value.trim();
     const port = Number($('be_port').value || 0);
     const username = $('be_user').value.trim();
-    const password = $('be_pass').disabled ? '' : $('be_pass').value;
+    const password = $('be_pass').value;
     if(!host || !port) return;
     const body = {host, port};
     if(username || password){

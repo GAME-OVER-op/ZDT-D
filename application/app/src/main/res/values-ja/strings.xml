@@ -1122,15 +1122,6 @@ ZDT-D を正しくインストールするには、metamodule が正常に動作
     <string name="myproxy_proto_mode_desc">このプロファイルでTPROXYがリダイレクトするプロトコルを選択します。サービス再起動後に適用されます。</string>
     <string name="myproxy_proto_mode_tcp">TCP</string>
     <string name="myproxy_proto_mode_tcp_udp">TCP + UDP</string>
-    <string name="myproxy_protocol_title">アップストリームプロトコル</string>
-    <string name="myproxy_protocol_desc">t2s がアップストリームプロキシへの接続に使うプロトコルを選択します。サービス再起動後に適用されます。</string>
-    <string name="myproxy_protocol_socks5">SOCKS5</string>
-    <string name="myproxy_protocol_socks4">SOCKS4</string>
-    <string name="myproxy_protocol_http">HTTP CONNECT</string>
-    <string name="myproxy_protocol_h2">HTTP/2</string>
-    <string name="myproxy_protocol_h3">HTTP/3</string>
-    <string name="myproxy_tls_name_label">TLS サーバー名</string>
-    <string name="myproxy_tls_name_hint">プロキシ証明書のホスト名または IP アドレス。空欄の場合、HTTP/1.1 と HTTP/2 のデータや認証情報は暗号化されません。HTTP/3 は常に TLS を使用し、空欄の場合はプロキシの IP アドレスを検証します。</string>
 
     <string name="tab_opera_args">引数</string>
     <string name="opera_args_api_proxy_title">APIプロキシ（-api-proxy）</string>

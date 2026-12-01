@@ -82,9 +82,7 @@ pub fn following_leader() -> bool {
 }
 
 pub fn spawn_peer_loop(state: crate::AppState) {
-    // Non-SOCKS5 profiles can share an address but use different TLS names,
-    // negotiated protocols and auth. Do not share their health by address.
-    if state.args.no_peer_coordination || !state.args.upstream_supports_udp() {
+    if state.args.no_peer_coordination {
         return;
     }
     if state.api.token.is_none() {
@@ -151,10 +149,6 @@ pub async fn sync_once(state: &crate::AppState) {
         else {
             continue;
         };
-        let states: Vec<_> = states.into_iter().filter(|s| s.protocol == "socks5").collect();
-        if states.is_empty() {
-            continue;
-        }
         peers.insert(
             meta.instance_id.clone(),
             PeerEntry {

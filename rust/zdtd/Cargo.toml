@@ -13,7 +13,6 @@ libc = "0.2"
 sha2 = "0.10"
 hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-rustls-pki-types = "1"
 toml = "0.8"
 serde_yaml = "0.9"
 base64 = "0.22"

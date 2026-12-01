@@ -1122,15 +1122,6 @@ A proteção não funciona no modo ponto de acesso. Se o ponto de acesso estiver
     <string name="myproxy_proto_mode_desc">Escolha quais protocolos o TPROXY redireciona para este perfil. Aplicado após reiniciar o serviço.</string>
     <string name="myproxy_proto_mode_tcp">TCP</string>
     <string name="myproxy_proto_mode_tcp_udp">TCP + UDP</string>
-    <string name="myproxy_protocol_title">Protocolo upstream</string>
-    <string name="myproxy_protocol_desc">Escolha o protocolo usado pelo t2s para se conectar ao proxy upstream. Aplicado após reiniciar o serviço.</string>
-    <string name="myproxy_protocol_socks5">SOCKS5</string>
-    <string name="myproxy_protocol_socks4">SOCKS4</string>
-    <string name="myproxy_protocol_http">HTTP CONNECT</string>
-    <string name="myproxy_protocol_h2">HTTP/2</string>
-    <string name="myproxy_protocol_h3">HTTP/3</string>
-    <string name="myproxy_tls_name_label">Nome do servidor TLS</string>
-    <string name="myproxy_tls_name_hint">Nome ou IP no certificado do proxy. Se ficar em branco, HTTP/1.1 e HTTP/2 não criptografam os dados nem as credenciais. HTTP/3 sempre usa TLS e, nesse caso, verifica o IP do proxy.</string>
 
     <string name="tab_opera_args">Argumentos</string>
     <string name="opera_args_api_proxy_title">Proxy de API (-api-proxy)</string>

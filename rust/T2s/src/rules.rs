@@ -55,14 +55,10 @@ struct WhenNorm {
 impl Rules {
     pub fn load_from_env() -> Self {
         let raw = std::env::var("TRAFFIC_RULES").unwrap_or_default();
-        Self::from_json(&raw)
-    }
-
-    pub(crate) fn from_json(raw: &str) -> Self {
         if raw.trim().is_empty() {
             return Self { rules: vec![] };
         }
-        let parsed = serde_json::from_str::<serde_json::Value>(raw).ok()
+        let parsed = serde_json::from_str::<serde_json::Value>(&raw).ok()
             .and_then(|v| {
                 if v.is_object() && v.get("rules").is_some() { v.get("rules").cloned() } else { Some(v) }
             });
@@ -75,7 +71,7 @@ impl Rules {
                         out.push(r);
                     }
                 }
-            } else if let Ok(obj) = serde_json::from_str::<RawRules>(raw) {
+            } else if let Ok(obj) = serde_json::from_str::<RawRules>(&raw) {
                 for rr in obj.rules {
                     if let Some(r) = Self::compile(rr) {
                         out.push(r);

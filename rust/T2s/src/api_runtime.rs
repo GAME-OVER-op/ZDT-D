@@ -100,10 +100,7 @@ impl ApiRuntime {
             listen_port: args.listen_port,
             external_port: args.external_port,
             backend_mode: format!("{:?}", args.backend_mode).to_ascii_lowercase(),
-            proxy_protocol: crate::upstream::ProxyProtocol::parse(&args.proxy_protocol)
-                .unwrap_or_default()
-                .as_str()
-                .to_string(),
+            proxy_protocol: args.upstream_protocol().as_str().to_string(),
             priority_speed_aware: args.priority_speed_aware,
             runtime_mode: args.runtime_mode().to_string(),
             token_file: token_file.to_string_lossy().to_string(),

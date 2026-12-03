@@ -157,8 +157,7 @@ impl SocksBackends {
 
         let status = addrs.iter().map(|sa| BackendStatus{
             addr: sa.to_string(),
-            protocol: crate::upstream::ProxyProtocol::parse(&args.proxy_protocol)
-                .unwrap_or_default().as_str().to_string(),
+            protocol: args.upstream_protocol().as_str().to_string(),
             state: BackendState::Red,
             healthy: false,
             last_check: now,
@@ -1344,9 +1343,11 @@ impl SocksBackends {
                 self.status[idx].internet_ping_ms = None;
                 self.status[idx].last_error = err;
             } else {
-                // A light success does not invalidate the last result of the
-                // full tunnel probe. Keep the reason while it remains Yellow.
-                self.status[idx].last_error = if prev.state == BackendState::Red { None } else { prev.last_error.clone() };
+                // Preserve legacy SOCKS5 light-check status. CONNECT backends
+                // still keep a detailed full-probe failure while Yellow.
+                let keep_error = prev.state == BackendState::Green
+                    || (prev.state == BackendState::Yellow && prev.protocol != "socks5");
+                self.status[idx].last_error = if keep_error { prev.last_error.clone() } else { None };
             }
         }
 

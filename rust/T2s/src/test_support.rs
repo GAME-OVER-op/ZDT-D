@@ -18,7 +18,7 @@ impl TestState {
             "t2s", "--listen-port", "0", "--socks-host", "127.0.0.1",
             "--api-dir", dir.to_str().context("test dir is not UTF-8")?,
             "--token-file", token_file.to_str().context("token path is not UTF-8")?,
-        ].into_iter().chain(extra_args.iter().copied()))?;
+        ].into_iter().chain(extra_args.iter().copied()))?.validate()?;
         if args.non_root {
             fs::write(token_file, "loopback-test-token")?;
         }
@@ -117,6 +117,66 @@ async fn non_root_socks5_listener_relays_through_http_connect() -> Result<()> {
     let client = async {
         let mut stream = socks5::connect_via_socks5(
             ingress_addr, socks5::TargetAddr::Domain("target.test".to_owned(), 443), client_auth, Duration::from_secs(2),
+        ).await?;
+        stream.write_all(b"ping").await?;
+        stream.shutdown().await?;
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).await?;
+        assert_eq!(reply, b"pong");
+        Ok(())
+    };
+    tokio::time::timeout(Duration::from_secs(5), async { tokio::try_join!(backend, router, client) }).await??;
+    assert_eq!(state.stats.snapshot().socks_ok, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_root_tcp_uses_socks5_auth_and_preserves_half_close() -> Result<()> {
+    use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+
+    let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let proxy_addr = proxy.local_addr()?;
+    let ingress = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let ingress_addr = ingress.local_addr()?;
+    let fixture = TestState::new(&[
+        "--program", "wireproxy", "--enable-http2", "--socks-port", &proxy_addr.port().to_string(),
+        "--socks-user", "test-user", "--socks-pass", "test-pass", "--connect-timeout", "2",
+    ], "[]").await?;
+    let state = &fixture.state;
+    assert_eq!(state.api.instance.proxy_protocol, "socks5");
+    state.backends.lock().update(0, true, None, Some(1.0), Some(2.0), None, true, false);
+
+    let backend = async {
+        let (mut stream, _) = proxy.accept().await?;
+        let mut greeting = [0; 4];
+        stream.read_exact(&mut greeting).await?;
+        assert_eq!(greeting, [5, 2, 0, 2]);
+        stream.write_all(&[5, 2]).await?;
+        let expected_auth = b"\x01\x09test-user\x09test-pass";
+        let mut auth = [0; 21];
+        stream.read_exact(&mut auth).await?;
+        assert_eq!(&auth, expected_auth);
+        stream.write_all(&[1, 0]).await?;
+
+        let expected_connect = b"\x05\x01\x00\x03\x0btarget.test\x01\xbb";
+        let mut request = [0; 18];
+        stream.read_exact(&mut request).await?;
+        assert_eq!(&request, expected_connect);
+        stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        let mut data = Vec::new();
+        stream.read_to_end(&mut data).await?;
+        assert_eq!(data, b"ping");
+        stream.write_all(b"pong").await?;
+        stream.shutdown().await?;
+        Ok::<(), anyhow::Error>(())
+    };
+    let router = async {
+        let (conn, peer) = ingress.accept().await?;
+        proxy_tcp(conn, peer, 0, state.clone(), tokio_util::sync::CancellationToken::new(), stats::Ingress::Internal).await
+    };
+    let client = async {
+        let mut stream = socks5::connect_via_socks5(
+            ingress_addr, socks5::TargetAddr::Domain("target.test".to_owned(), 443), None, Duration::from_secs(2),
         ).await?;
         stream.write_all(b"ping").await?;
         stream.shutdown().await?;

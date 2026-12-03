@@ -88,13 +88,15 @@ async fn probe_backend_once(
     probe_mode: ProbeMode,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
-    cfg: &crate::upstream::UpstreamConfig,
+    cfg: Option<&crate::upstream::UpstreamConfig>,
 ) -> (Option<String>, Option<f64>, Option<f64>, Option<u32>) {
     let (socks_ping_ms, mut err) = match check_backend_rtt(backend, timeout, auth.clone(), wrapper, wrapper_auth.clone(), cfg).await {
         Ok(rtt) => (Some(rtt), None),
+        Err(_) if cfg.is_none() => (None, Some("connect/greeting/auth failed".to_owned())),
         Err(error) => (None, Some(format!("proxy transport probe failed: {error:#}"))),
     };
-    let full_internet_probe = probe_mode == ProbeMode::Full && backend_requires_full_internet_probe(backend, cfg.protocol);
+    let protocol = cfg.map_or(crate::upstream::ProxyProtocol::Socks5, |cfg| cfg.protocol);
+    let full_internet_probe = probe_mode == ProbeMode::Full && backend_requires_full_internet_probe(backend, protocol);
     let internet_ping_ms = if socks_ping_ms.is_some() && full_internet_probe {
         let summary = check_internet_via_backend(backend, timeout, auth, wrapper, wrapper_auth, cfg).await;
         if summary.ok {
@@ -131,6 +133,49 @@ mod proxy_health_tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn legacy_socks5_full_probe_accepts_first_payload() -> Result<()> {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let backend = listener.local_addr()?;
+        let fixture = crate::test_support::TestState::new(&[
+            "--program", "wireproxy", "--enable-http2", "--socks-port", &backend.port().to_string(),
+        ], "[]").await?;
+        let cfg = crate::upstream_config(&fixture.state.args, None);
+        assert_eq!(fixture.state.args.upstream_protocol(), ProxyProtocol::Socks5);
+        assert!(cfg.is_none());
+        let server = async {
+            for full_probe in [false, true] {
+                let (mut stream, _) = listener.accept().await?;
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).await?;
+                assert_eq!(greeting, [5, 1, 0]);
+                stream.write_all(&[5, 0]).await?;
+                if full_probe {
+                    let mut request = [0; 10];
+                    stream.read_exact(&mut request).await?;
+                    assert_eq!(&request[..4], &[5, 1, 0, 1]);
+                    stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+                    let mut hello = vec![0; build_tls_client_hello(None).len()];
+                    stream.read_exact(&mut hello).await?;
+                    assert_eq!(hello[0], 0x16);
+                    // The legacy probe measures the first payload byte rather
+                    // than requiring a complete record header within its budget.
+                    stream.write_all(&[0x16]).await?;
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        };
+        let probe = probe_backend_once(backend, Duration::from_secs(1), None, None, ProbeMode::Full, None, None, cfg.as_ref());
+        let (served, (error, greeting_rtt, internet_rtt, _)) = tokio::time::timeout(
+            Duration::from_secs(5), async { tokio::join!(server, probe) },
+        ).await?;
+        served?;
+        assert!(greeting_rtt.is_some());
+        assert!(internet_rtt.is_some(), "legacy SOCKS5 payload was rejected: {error:?}");
+        assert!(error.is_none());
+        Ok(())
+    }
+
     #[test]
     fn remote_transport_success_is_not_enough_to_verify_a_connect_proxy() -> Result<()> {
         let remote: SocketAddr = "192.0.2.1:443".parse()?;
@@ -154,7 +199,7 @@ mod proxy_health_tests {
             stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await?;
             Ok::<(), anyhow::Error>(())
         };
-        let probe = probe_backend_once(backend, timeout, None, None, ProbeMode::Full, None, None, &config);
+        let probe = probe_backend_once(backend, timeout, None, None, ProbeMode::Full, None, None, Some(&config));
         let (served, (error, transport_rtt, internet_rtt, _)) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(server, probe) }).await?;
         served?;
         assert!(transport_rtt.is_some());
@@ -329,26 +374,21 @@ async fn refresh_backend_once(
 
     let wrapper = state.wrapped_socks_addr;
     let wrapper_auth = state.args.wrapped_socks_auth();
-    let cfg = match crate::upstream_config(&state.args, auth.clone()) {
-        Ok(cfg) => cfg,
-        Err(e) => {
-            tracing::warn!("invalid upstream protocol configuration: {:#}", e);
-            return false;
-        }
-    };
+    let cfg = crate::upstream_config(&state.args, auth.as_ref());
+    let protocol = state.args.upstream_protocol();
     let (err, socks_ping_ms, internet_ping_ms, ttl) =
-        probe_backend_once(backend, timeout, auth.clone(), internet_ttl, probe_mode, wrapper, wrapper_auth, &cfg).await;
+        probe_backend_once(backend, timeout, auth.clone(), internet_ttl, probe_mode, wrapper, wrapper_auth, cfg.as_ref()).await;
 
     let udp_routing_enabled = state.tproxy_enabled || state.args.non_root;
     // Only SOCKS5 defines UDP ASSOCIATE. CONNECT-style proxy protocols carry
     // TCP streams and must never be advertised as UDP-capable backends.
     let udp_probe_supported = udp_routing_enabled
         && state.wrapped_socks_addr.is_none()
-        && cfg.protocol.supports_udp();
+        && protocol.supports_udp();
     let udp_ping_ms = if udp_probe_supported && socks_ping_ms.is_some() {
         crate::socks5::check_udp_associate(backend, auth.clone(), timeout.min(Duration::from_secs(3))).await
     } else { None };
-    let udp_err = if udp_routing_enabled && !cfg.protocol.supports_udp() {
+    let udp_err = if udp_routing_enabled && !protocol.supports_udp() {
         Some("upstream proxy protocol supports only TCP".to_string())
     } else if udp_routing_enabled && state.wrapped_socks_addr.is_some() {
         Some("UDP ASSOCIATE through wrapped SOCKS is unsupported; UDP will use direct fallback".to_string())
@@ -366,7 +406,7 @@ async fn refresh_backend_once(
     let before_any_healthy = b.any_healthy();
     let before_any_green = b.any_green();
     let before_state = b.raw_state_at(idx);
-    let simple_success_is_green = !backend_requires_full_internet_probe(backend, cfg.protocol);
+    let simple_success_is_green = !backend_requires_full_internet_probe(backend, protocol);
     let full_probe = probe_mode == ProbeMode::Full && !simple_success_is_green;
     let mut changed = b.update(idx, socks_ping_ms.is_some(), err, socks_ping_ms, internet_ping_ms, ttl, full_probe, simple_success_is_green);
     if udp_routing_enabled { changed |= b.update_udp(idx, udp_ping_ms, udp_err); }
@@ -1005,12 +1045,15 @@ async fn probe_one_target(
     auth: Option<(String, String)>,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
-    cfg: &crate::upstream::UpstreamConfig,
+    cfg: Option<&crate::upstream::UpstreamConfig>,
 ) -> Result<f64> {
     let start = Instant::now();
     let purpose = crate::coord::DialPurpose::BackgroundHealth;
-    let connect = if cfg.protocol == crate::upstream::ProxyProtocol::Socks5 {
-        if let Some(wrapper) = wrapper {
+    let verified = if let Some(cfg) = cfg {
+        let mut stream = crate::upstream::connect_upstream(backend, target.clone(), cfg, timeout, purpose).await?;
+        verify_backend_data_plane(&mut stream, &target, timeout).await
+    } else {
+        let mut stream = if let Some(wrapper) = wrapper {
             crate::socks5::connect_via_socks5_wrapped_with_purpose(
                 wrapper,
                 backend,
@@ -1019,7 +1062,7 @@ async fn probe_one_target(
                 auth,
                 timeout,
                 purpose,
-            ).await.map(crate::upstream::UpstreamStream::Tcp)
+            ).await?
         } else {
             crate::socks5::connect_via_socks5_with_purpose(
                 backend,
@@ -1027,22 +1070,39 @@ async fn probe_one_target(
                 auth,
                 timeout,
                 purpose,
-            ).await.map(crate::upstream::UpstreamStream::Tcp)
-        }
-    } else {
-        crate::upstream::connect_upstream(backend, target.clone(), cfg, timeout, purpose).await
+            ).await?
+        };
+        verify_legacy_data_plane(&mut stream, &target, timeout).await
     };
-    let mut stream = connect?;
 
     // A SOCKS5 CONNECT success only means the local proxy accepted the request.
     // Some backends (notably sing-box with a dead upstream) can return
     // "request granted" and then immediately close/drop the data plane.  Treat
     // Internet as available only after the remote side answers real TLS data.
-    if verify_backend_data_plane(&mut stream, &target, timeout).await {
+    if verified {
         Ok(start.elapsed().as_secs_f64() * 1000.0)
     } else {
         Err(anyhow!("no TLS response through the proxy tunnel"))
     }
+}
+
+// The original SOCKS5/DIRECT health check measures the first payload byte.
+// An explicit CONNECT transport can impose a stronger check, but must not
+// change the health decision for the established SOCKS5 programs.
+async fn verify_legacy_data_plane(stream: &mut TcpStream, target: &TargetAddr, timeout: Duration) -> bool {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let probe_timeout = timeout.min(Duration::from_millis(1500)).max(Duration::from_millis(700));
+    let sni = match target {
+        TargetAddr::Domain(host, _) => Some(host.as_str()),
+        TargetAddr::Ip(_) => None,
+    };
+    let hello = build_tls_client_hello(sni);
+    if tokio::time::timeout(probe_timeout, stream.write_all(&hello)).await.is_err() {
+        return false;
+    }
+    let mut first = [0; 1];
+    matches!(tokio::time::timeout(probe_timeout, stream.read_exact(&mut first)).await, Ok(Ok(_)))
 }
 
 async fn verify_backend_data_plane<S>(
@@ -1164,7 +1224,7 @@ async fn first_successful_probe(
     targets: impl IntoIterator<Item = TargetAddr>,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
-    cfg: &crate::upstream::UpstreamConfig,
+    cfg: Option<&crate::upstream::UpstreamConfig>,
 ) -> Result<f64> {
     let mut last_error = None;
     for target in targets {
@@ -1406,17 +1466,15 @@ async fn check_backend_rtt(
     auth: Option<(String, String)>,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
-    cfg: &crate::upstream::UpstreamConfig,
+    cfg: Option<&crate::upstream::UpstreamConfig>,
 ) -> Result<f64> {
     let start = Instant::now();
-    let res = if cfg.protocol == crate::upstream::ProxyProtocol::Socks5 {
-        if let Some(wrapper) = wrapper {
-            crate::socks5::connect_to_socks5_server_wrapped(wrapper, backend, wrapper_auth, auth, timeout).await.map(|_| ())
-        } else {
-            crate::socks5::connect_to_socks5_server(backend, auth, timeout).await.map(|_| ())
-        }
-    } else {
+    let res = if let Some(cfg) = cfg {
         crate::upstream::probe_upstream(backend, cfg, timeout, crate::coord::DialPurpose::BackgroundHealth).await
+    } else if let Some(wrapper) = wrapper {
+        crate::socks5::connect_to_socks5_server_wrapped(wrapper, backend, wrapper_auth, auth, timeout).await.map(|_| ())
+    } else {
+        crate::socks5::connect_to_socks5_server(backend, auth, timeout).await.map(|_| ())
     };
     res?;
     Ok(start.elapsed().as_secs_f64() * 1000.0)
@@ -1427,7 +1485,7 @@ async fn check_internet_via_backend(
     auth: Option<(String, String)>,
     wrapper: Option<SocketAddr>,
     wrapper_auth: Option<(String, String)>,
-    cfg: &crate::upstream::UpstreamConfig,
+    cfg: Option<&crate::upstream::UpstreamConfig>,
 ) -> InternetProbeSummary {
     // Keep detailed validation energy-efficient: one strict data-plane probe.
     // SOCKS CONNECT alone is not enough; the remote side must answer our TLS
@@ -1448,6 +1506,7 @@ async fn check_internet_via_backend(
         cfg,
     ).await {
         Ok(rtt) => InternetProbeSummary { ok: true, best_ping_ms: Some(rtt), error_summary: String::new() },
+        Err(_) if cfg.is_none() => InternetProbeSummary { ok: false, best_ping_ms: None, error_summary: "data-plane probe failed (0/1)".to_owned() },
         Err(error) => InternetProbeSummary { ok: false, best_ping_ms: None, error_summary: format!("proxy data-plane probe failed: {error:#}") },
     }
 }
@@ -1466,7 +1525,7 @@ async fn probe_direct_target(target: TargetAddr, timeout: Duration) -> Option<f6
         _ => return None,
     };
 
-    if verify_backend_data_plane(&mut stream, &target, timeout).await {
+    if verify_legacy_data_plane(&mut stream, &target, timeout).await {
         Some(start.elapsed().as_secs_f64() * 1000.0)
     } else {
         None
@@ -1514,7 +1573,7 @@ async fn probe_direct_socket_target(addr: SocketAddr, verify_target: TargetAddr,
         _ => return None,
     };
 
-    if verify_backend_data_plane(&mut stream, &verify_target, timeout).await {
+    if verify_legacy_data_plane(&mut stream, &verify_target, timeout).await {
         Some(start.elapsed().as_secs_f64() * 1000.0)
     } else {
         None

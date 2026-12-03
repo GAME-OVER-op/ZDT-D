@@ -1,4 +1,5 @@
-use anyhow::{anyhow, Context, Result};
+use crate::upstream::ProxyProtocol;
+use anyhow::{anyhow, Result};
 use clap::{Parser, ValueEnum};
 use std::{net::IpAddr, path::{Path, PathBuf}};
 
@@ -96,8 +97,8 @@ pub struct Args {
 
     /// Upstream proxy protocol for all configured backends. Old setups omit this
     /// flag and keep using SOCKS5. Accepted: socks5, socks4, http, h2, h3.
-    #[arg(long, default_value="socks5", help="Upstream proxy protocol: socks5 (default), socks4, http, h2, h3")]
-    pub proxy_protocol: String,
+    #[arg(long, value_parser=ProxyProtocol::parse, help="Upstream proxy override: socks4, http, h2 or h3; omitted uses SOCKS5")]
+    pub proxy_protocol: Option<ProxyProtocol>,
     /// Enable TLS for HTTP/1.1 or H2 with the given certificate name. H3 uses TLS
     /// regardless; an empty name uses the backend IP as the certificate identity.
     #[arg(long, help="TLS certificate name for http/h2/h3; http/h2 are cleartext without this flag")]
@@ -189,9 +190,7 @@ impl Args {
         Args::parse().validate()
     }
 
-    fn validate(mut self) -> Result<Self> {
-        use crate::upstream::ProxyProtocol;
-
+    pub(crate) fn validate(mut self) -> Result<Self> {
         let a = &mut self;
         if (a.target_host.is_some() && a.target_port.is_none()) || (a.target_host.is_none() && a.target_port.is_some()) {
             return Err(anyhow!("--target-host and --target-port must be used together"));
@@ -206,11 +205,7 @@ impl Args {
         if wrapped_user_set ^ wrapped_pass_set {
             return Err(anyhow!("--wrapped-socks-user and --wrapped-socks-pass must both be set or both empty"));
         }
-        // A missing/legacy flag always resolves to SOCKS5, so every existing
-        // command line keeps its previous behavior.
-        let protocol = ProxyProtocol::parse(&a.proxy_protocol)
-            .with_context(|| format!("invalid --proxy-protocol {:?}", a.proxy_protocol))?;
-        a.proxy_protocol = protocol.as_str().to_owned();
+        let protocol = a.upstream_protocol();
         if protocol != ProxyProtocol::Socks5 && (wrapped_host_set || wrapped_user_set || wrapped_pass_set) {
             return Err(anyhow!("wrapped SOCKS is only supported with --proxy-protocol socks5"));
         }
@@ -350,11 +345,15 @@ impl Args {
     }
 
     pub fn socks4_upstream(&self) -> bool {
-        self.proxy_protocol == "socks4"
+        self.upstream_protocol() == ProxyProtocol::Socks4
+    }
+
+    pub fn upstream_protocol(&self) -> ProxyProtocol {
+        self.proxy_protocol.unwrap_or(ProxyProtocol::Socks5)
     }
 
     pub fn upstream_supports_udp(&self) -> bool {
-        crate::upstream::ProxyProtocol::parse(&self.proxy_protocol).is_ok_and(|p| p.supports_udp())
+        self.upstream_protocol().supports_udp()
     }
 
     pub fn backend_auth(&self) -> Option<(String, String)> {
@@ -417,8 +416,14 @@ mod tests {
 
     #[test]
     fn legacy_invocation_without_protocol_stays_socks5() {
-        let args = Args::parse_from(legacy_argv());
-        assert_eq!(args.proxy_protocol, "socks5");
+        let mut argv = legacy_argv();
+        argv.extend(["--enable-http2", "--socks-user", "user", "--socks-pass", "pass"]);
+        let args = Args::parse_from(argv).validate().unwrap();
+        assert!(args.enable_http2); // Historical no-op, not a transport choice.
+        assert!(args.proxy_protocol.is_none());
+        assert_eq!(args.upstream_protocol(), ProxyProtocol::Socks5);
+        assert!(args.upstream_supports_udp());
+        assert!(crate::upstream_config(&args, args.backend_auth().as_ref()).is_none());
         assert!(args.proxy_tls_name.is_none());
         assert_eq!(args.socks_hosts(), vec!["127.0.0.1".to_string()]);
         assert_eq!(args.socks_ports(), vec![1080]);
@@ -436,7 +441,7 @@ mod tests {
             let mut argv = legacy_argv();
             argv.extend_from_slice(&["--proxy-protocol", raw]);
             let args = Args::parse_from(argv);
-            assert_eq!(args.proxy_protocol, expected);
+            assert_eq!(args.upstream_protocol().as_str(), expected);
         }
     }
 
@@ -450,7 +455,7 @@ mod tests {
             "--socks-pass", "pass",
         ]);
         let args = Args::parse_from(argv);
-        assert_eq!(args.proxy_protocol, "h2");
+        assert_eq!(args.proxy_protocol, Some(ProxyProtocol::Http2Connect));
         assert_eq!(args.proxy_tls_name.as_deref(), Some("proxy.example.com"));
         assert_eq!(args.socks_user.as_deref(), Some("user"));
         assert_eq!(args.socks_pass.as_deref(), Some("pass"));

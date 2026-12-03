@@ -164,6 +164,9 @@ Both target options must be used together. Supplying only one is an error.
 HTTP/2 CONNECT and HTTP/3 CONNECT upstreams. Select the protocol with
 `--proxy-protocol socks5|socks4|http|h2|h3`. Existing invocations that omit it
 keep their SOCKS5 behavior, including wrapped SOCKS5 and UDP ASSOCIATE.
+Ordinary launches by `zdtd` keep the original SOCKS5 command line and health
+checks. Only a MyProxy profile that explicitly selects an alternative upstream
+adds transport arguments. The older `--enable-http2` flag is still a no-op.
 
 Use `--socks-user` and `--socks-pass` together for SOCKS5 authentication or
 HTTP Basic proxy authentication. SOCKS4 accepts an optional `--socks-user`

@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use crate::common::apps::{count_valid_uid_pairs};
 use crate::common::components::{find_module_binary};
 use crate::common::fs::{ensure_parent_dir};
-use crate::network::t2s::{T2sProfileRouting, launch_profile_t2s, profile_scope, T2sSpawnConfig};
+use crate::network::t2s::{T2sProfileRouting, launch_profile_t2s, profile_scope, T2sSpawnConfig, T2sUpstream};
 use crate::common::fs::truncate_file;
 pub use crate::common::profile::{ActiveProfiles, ProfileState};
 use log::{info, warn};
@@ -155,6 +155,18 @@ pub(crate) fn normalize_proxy_protocol(raw: &str) -> String {
 }
 
 impl ProxyConfig {
+    fn t2s_upstream(&self) -> Result<Option<T2sUpstream<'_>>> {
+        let tls_name = self.tls_server_name.as_str();
+        Ok(match normalize_proxy_protocol(&self.proxy_protocol).as_str() {
+            "socks5" => None,
+            "socks4" => Some(T2sUpstream::Socks4),
+            "http" => Some(T2sUpstream::Http1 { tls_name }),
+            "h2" => Some(T2sUpstream::Http2 { tls_name }),
+            "h3" => Some(T2sUpstream::Http3 { tls_name }),
+            _ => anyhow::bail!("invalid proxy_protocol: expected socks5, socks4, http, h2 or h3"),
+        })
+    }
+
     pub fn effective_ports(&self) -> Result<Vec<u16>> {
         let mut out = Vec::<u16>::new();
         if !self.ports.is_empty() {
@@ -345,8 +357,7 @@ pub fn start_if_enabled() -> Result<()> {
                 priority_speed_aware: t2s_backend_mode == "priority" && plan.proxy.priority_speed_aware,
                 socks_user: Some(plan.proxy.user.as_str()),
                 socks_pass: Some(plan.proxy.pass.as_str()),
-                proxy_protocol: plan.proxy.proxy_protocol.as_str(),
-                proxy_tls_name: plan.proxy.tls_server_name.as_str(),
+                upstream: plan.proxy.t2s_upstream()?,
                 wrapped_socks_host: if plan.proxy.wrapped_socks.enabled() { Some(plan.proxy.wrapped_socks.host.as_str()) } else { None },
                 wrapped_socks_port: if plan.proxy.wrapped_socks.enabled() { Some(plan.proxy.wrapped_socks.port) } else { None },
                 wrapped_socks_user: Some(plan.proxy.wrapped_socks.user.as_str()),
@@ -608,6 +619,7 @@ mod tests {
         cfg.normalize_defaults().expect("legacy config normalizes");
         assert_eq!(cfg.proxy_protocol, "socks5");
         validate_proxy_config(&cfg).expect("legacy config validates");
+        assert!(cfg.t2s_upstream().unwrap().is_none());
     }
 
     #[test]
@@ -631,6 +643,7 @@ mod tests {
         cfg.tls_server_name = "proxy.example.com".to_string();
         cfg.normalize_defaults().expect("config normalizes");
         validate_proxy_config(&cfg).expect("config validates");
+        assert!(matches!(cfg.t2s_upstream().unwrap(), Some(T2sUpstream::Http1 { tls_name: "proxy.example.com" })));
         let value = serde_json::to_value(&cfg).expect("config serializes");
         assert_eq!(value["proxy_protocol"], "http");
         assert_eq!(value["tls_server_name"], "proxy.example.com");

@@ -241,10 +241,7 @@ fn set_download_limit(state: &AppState, req: &DownloadLimitReq) -> f64 {
 }
 
 async fn backend_add_impl(state: &AppState, req: &BackendReq) -> Response {
-    let configured = match ProxyProtocol::parse(&state.args.proxy_protocol) {
-        Ok(protocol) => protocol,
-        Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e.to_string()})),
-    };
+    let configured = state.args.upstream_protocol();
     let requested = match ProxyProtocol::parse(req.protocol.as_deref().unwrap_or(configured.as_str())) {
         Ok(protocol) => protocol.as_str(),
         Err(e) => return json_response(StatusCode::BAD_REQUEST, serde_json::json!({"error": e.to_string()})),
@@ -768,7 +765,7 @@ fn build_state(state: &AppState) -> ApiState {
             let dst_ip = c.dst_ip.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "—".to_string());
 
             let mode = if c.backend.is_some() {
-                state.args.proxy_protocol.as_str()
+                state.args.upstream_protocol().as_str()
             } else {
                 "transparent"
             };

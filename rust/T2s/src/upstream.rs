@@ -150,17 +150,17 @@ pub enum UpstreamStream {
     Http(Box<dyn ProxyIo>),
     Quic {
         stream: DuplexStream,
-        relay: JoinHandle<()>,
+        _relay: QuicRelay,
         send_finished: Option<oneshot::Receiver<()>>,
         relay_error: Arc<parking_lot::Mutex<Option<String>>>,
     },
 }
 
-impl Drop for UpstreamStream {
+pub struct QuicRelay(JoinHandle<()>);
+
+impl Drop for QuicRelay {
     fn drop(&mut self) {
-        if let Self::Quic { relay, .. } = self {
-            relay.abort();
-        }
+        self.0.abort();
     }
 }
 
@@ -981,7 +981,7 @@ async fn exchange_h3_connect(
         }
     });
 
-    Ok(UpstreamStream::Quic { stream: client_io, relay, send_finished: Some(send_finished), relay_error })
+    Ok(UpstreamStream::Quic { stream: client_io, _relay: QuicRelay(relay), send_finished: Some(send_finished), relay_error })
 }
 
 async fn probe_h3(

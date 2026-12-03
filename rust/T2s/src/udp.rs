@@ -1621,6 +1621,81 @@ mod routing_tests {
     use crate::test_support::TestState;
 
     #[tokio::test]
+    async fn legacy_root_and_non_root_udp_still_use_socks5_associate() -> Result<()> {
+        use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, UdpSocket}};
+
+        let loopback = std::net::Ipv4Addr::LOCALHOST;
+        let proxy = TcpListener::bind((loopback, 0)).await?;
+        let relay = UdpSocket::bind((loopback, 0)).await?;
+        let backend_addr = proxy.local_addr()?;
+        let relay_port = relay.local_addr()?.port();
+        let target = SocketAddr::from((loopback, 443));
+        let server = async {
+            for _ in 0..2 {
+                let (mut control, _) = proxy.accept().await?;
+                let mut greeting = [0; 3];
+                control.read_exact(&mut greeting).await?;
+                assert_eq!(greeting, [5, 1, 0]);
+                control.write_all(&[5, 0]).await?;
+                let mut associate = [0; 10];
+                control.read_exact(&mut associate).await?;
+                assert_eq!(&associate[..4], &[5, 3, 0, 1]);
+                assert_ne!(&associate[8..], &[0, 0]);
+                let [hi, lo] = relay_port.to_be_bytes();
+                control.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, hi, lo]).await?;
+
+                let mut packet = [0; 128];
+                let (n, peer) = relay.recv_from(&mut packet).await?;
+                let (request_target, payload) = socks5::decode_udp_packet(&packet[..n])?;
+                assert_eq!(request_target, socks5::TargetAddr::Ip(target));
+                assert_eq!(payload, b"ping");
+                let mut reply = Vec::new();
+                socks5::encode_udp_packet_into(&mut reply, request_target, b"pong")?;
+                relay.send_to(&reply, peer).await?;
+            }
+            Ok::<(), anyhow::Error>(())
+        };
+
+        let client = async {
+            let port = backend_addr.port().to_string();
+            for root in [true, false] {
+                let mut args = vec!["--enable-http2", "--socks-port", port.as_str()];
+                if !root { args.push("--non-root"); }
+                let fixture = TestState::new(&args, "[]").await?;
+                let state = &fixture.state;
+                {
+                    let mut backends = state.backends.lock();
+                    backends.update(0, true, None, Some(1.0), Some(2.0), None, true, false);
+                    backends.update_udp(0, Some(1.0), None);
+                }
+                let (_control, socket) = if root {
+                    let key = UdpSessionKey { peer: SocketAddr::from((loopback, 12345)), original_dst: target };
+                    match create_udp_session(state.clone(), key, 1).await? {
+                        Some(PreparedUdpSession::Socks { control, udp, .. }) => (control, udp),
+                        _ => anyhow::bail!("legacy transparent UDP did not select SOCKS5"),
+                    }
+                } else {
+                    match open_non_root_udp_transport(state, &socks5::TargetAddr::Ip(target)).await? {
+                        Some(NonRootUdpTransport::Socks { control, socket, .. }) => (control, socket),
+                        _ => anyhow::bail!("legacy non-root UDP did not select SOCKS5"),
+                    }
+                };
+                let mut packet = Vec::new();
+                socks5::encode_udp_packet_into(&mut packet, socks5::TargetAddr::Ip(target), b"ping")?;
+                socket.send(&packet).await?;
+                let mut reply = [0; 128];
+                let n = socket.recv(&mut reply).await?;
+                let (reply_target, reply_payload) = socks5::decode_udp_packet(&reply[..n])?;
+                assert_eq!(reply_target, socks5::TargetAddr::Ip(target));
+                assert_eq!(reply_payload, b"pong");
+            }
+            Ok(())
+        };
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::try_join!(server, client) }).await??;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn tcp_only_udp_requires_explicit_direct_route() -> Result<()> {
         let addr: SocketAddr = "127.0.0.1:443".parse()?;
         let key = UdpSessionKey { peer: "127.0.0.1:12345".parse()?, original_dst: addr };

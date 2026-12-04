@@ -27,12 +27,16 @@ COMPONENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "mihomo": ("mihomo.zip", ("mihomo",)),
     "mieru": ("mieru.zip", ("mieru",)),
     "tor": ("tor.zip", ("torproxy", "lyrebird")),
+    "urnetwork": ("urnetwork.zip", ("proxy-socks", "urnetwork-provider")),
 }
 
 ARCHES = {
     "arm64-v8a": "arm64-v8a",
     "armeabi-v7a": "arm-v7a",
 }
+
+# Components only packaged for arm64; arm32 binary is absent by design.
+ARM64_ONLY_COMPONENTS: frozenset[str] = frozenset({"urnetwork"})
 
 
 def sha256(path: Path) -> str:
@@ -66,7 +70,8 @@ def add_file(zf: zipfile.ZipFile, source: Path, arcname: str, executable: bool =
 def package_component(module_root: Path, output_dir: Path, component: str, asset: str, binaries: tuple[str, ...], version: str, build: str) -> Path:
     files: dict[str, dict[str, object]] = {}
     sources: list[tuple[Path, str]] = []
-    for public_arch, module_arch in ARCHES.items():
+    arches = {"arm64-v8a": "arm64-v8a"} if component in ARM64_ONLY_COMPONENTS else ARCHES
+    for public_arch, module_arch in arches.items():
         for binary in binaries:
             source = module_root / "prebuilt" / "bin" / module_arch / binary
             if not source.is_file() or source.stat().st_size <= 0:

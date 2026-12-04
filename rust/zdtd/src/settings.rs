@@ -220,7 +220,9 @@ impl ApiSettings {
             return;
         }
 
-        if self.hotspot_program == ProgramId::OperaProxy.canonical() {
+        if self.hotspot_program == ProgramId::OperaProxy.canonical()
+            || self.hotspot_program == ProgramId::Urnetwork.canonical()
+        {
             self.hotspot_profile.clear();
         }
         self.hotspot_t2s_target = self.hotspot_program.clone();
@@ -288,6 +290,10 @@ impl ApiSettings {
 
     pub fn hotspot_t2s_for_operaproxy(&self) -> bool {
         self.hotspot_proxy_for(ProgramId::OperaProxy.canonical())
+    }
+
+    pub fn hotspot_t2s_for_urnetwork(&self) -> bool {
+        self.hotspot_proxy_for(ProgramId::Urnetwork.canonical())
     }
 
     pub fn hotspot_t2s_for_singbox(&self) -> bool {
@@ -443,6 +449,7 @@ ClientTransportPlugin meek_lite,obfs4,snowflake,webtunnel exec /data/adb/modules
         ProgramId::ProxyInfo,
         ProgramId::BlockedQuic,
         ProgramId::Tor,
+        ProgramId::Urnetwork,
     ];
 
     for id in layout_order {

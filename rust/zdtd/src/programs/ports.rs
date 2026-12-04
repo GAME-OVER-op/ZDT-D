@@ -123,6 +123,11 @@ pub fn collect_used_ports_for_conflict_check_excluding_singbox_lx() -> Result<BT
     collect_used_ports_for_conflict_check_excluding_programs(false, false, false, false, false, false, false, true)
 }
 
+/// Conflict scan for URnetwork's own start: everything except URnetwork's ports.
+pub fn collect_used_ports_for_conflict_check_excluding_urnetwork() -> Result<BTreeSet<u16>> {
+    collect_used_ports_inner(false, false, false, false, false, false, false, false, true)
+}
+
 pub fn collect_used_ports_for_conflict_check_excluding_programs(
     exclude_singbox: bool,
     exclude_wireproxy: bool,
@@ -132,6 +137,23 @@ pub fn collect_used_ports_for_conflict_check_excluding_programs(
     exclude_mieru: bool,
     exclude_hysteria2: bool,
     exclude_singbox_lx: bool,
+) -> Result<BTreeSet<u16>> {
+    collect_used_ports_inner(
+        exclude_singbox, exclude_wireproxy, exclude_tor, exclude_myproxy,
+        exclude_mihomo, exclude_mieru, exclude_hysteria2, exclude_singbox_lx, false,
+    )
+}
+
+fn collect_used_ports_inner(
+    exclude_singbox: bool,
+    exclude_wireproxy: bool,
+    exclude_tor: bool,
+    exclude_myproxy: bool,
+    exclude_mihomo: bool,
+    exclude_mieru: bool,
+    exclude_hysteria2: bool,
+    exclude_singbox_lx: bool,
+    exclude_urnetwork: bool,
 ) -> Result<BTreeSet<u16>> {
     let mut used = collect_reserved_ports();
 
@@ -167,6 +189,9 @@ pub fn collect_used_ports_for_conflict_check_excluding_programs(
         used.extend(collect_defined_mieru_ports());
     }
     used.extend(collect_defined_tgwsproxy_ports());
+    if !exclude_urnetwork {
+        used.extend(collect_defined_urnetwork_ports());
+    }
     Ok(used)
 }
 
@@ -390,6 +415,7 @@ pub fn normalize_ports() -> Result<()> {
     used.extend(collect_defined_mieru_ports());
 
     used.extend(collect_defined_tgwsproxy_ports());
+    used.extend(collect_defined_urnetwork_ports());
 
     let entries = collect_adjustable_ports().context("collect adjustable ports")?;
     let mut changed = 0usize;
@@ -457,6 +483,7 @@ pub fn suggest_port_for_new_profile(program: &str) -> Result<u16> {
     used.extend(collect_defined_mieru_ports());
 
     used.extend(collect_defined_tgwsproxy_ports());
+    used.extend(collect_defined_urnetwork_ports());
 
     let entries = collect_adjustable_ports().unwrap_or_default();
     let mut max_self: Option<u16> = None;
@@ -571,6 +598,20 @@ fn collect_defined_mieru_ports() -> BTreeSet<u16> {
                     }
                 }
             }
+        }
+    }
+    used
+}
+
+fn collect_defined_urnetwork_ports() -> BTreeSet<u16> {
+    let mut used = BTreeSet::new();
+    if !crate::programs::urnetwork::is_installed() {
+        return used;
+    }
+    let ports = crate::programs::urnetwork::load_ports();
+    for p in [ports.proxy_port, ports.t2s_port] {
+        if p > 0 {
+            used.insert(p);
         }
     }
     used

@@ -260,6 +260,15 @@ pub static PROGRAMS: &[ProgramDescriptor] = &[
         runtime_refresh: RuntimeRefreshKind::Special, capabilities: SINGLE, netid_range: None,
         adjustable_port_base: None, process_name: None, aliases: &["blocked-quic", "blocked_quic"],
     },
+    ProgramDescriptor {
+        id: ProgramId::Urnetwork, canonical_id: "urnetwork", api_id: "urnetwork", display_name: "URnetwork",
+        working_dir: "urnetwork", state_file: "active.json", state_kind: StateKind::EnabledActive,
+        profile_layout: ProfileLayout::None, eager_profile_dir: false, app_list_layout: AppListLayout::SingleSlots,
+        runtime_refresh: RuntimeRefreshKind::UidRouting,
+        capabilities: ProgramCapabilities::new(false, false, true, true, false),
+        netid_range: None, adjustable_port_base: None, process_name: Some("proxy-socks"),
+        aliases: &["urnet"],
+    },
 ];
 
 pub fn descriptor(id: ProgramId) -> &'static ProgramDescriptor {

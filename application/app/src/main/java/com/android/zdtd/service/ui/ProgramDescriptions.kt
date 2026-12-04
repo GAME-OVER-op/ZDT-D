@@ -47,7 +47,7 @@ internal fun toolDescription(id: String): String {
     "mihomo" -> stringResource(R.string.apps_list_desc_mihomo)
     "mieru" -> stringResource(R.string.apps_list_desc_mieru)
     "tgwsproxy" -> stringResource(R.string.apps_list_desc_tgwsproxy)
-    "urnetwork" -> stringResource(R.string.vps_service_urnetwork_desc)
+    "urnetwork" -> stringResource(R.string.apps_list_desc_urnetwork)
     else -> stringResource(R.string.apps_list_desc_default)
   }
 }

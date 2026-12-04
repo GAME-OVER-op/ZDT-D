@@ -100,8 +100,11 @@ fun AppsListScreen(
         .toSet()
     }
   }
-  val all = remember(programs, unavailableProgramIds) {
-    programs.filterNot { it.id in unavailableProgramIds }
+  val isRussian = rememberIsRussianAppLanguage()
+  val all = remember(programs, unavailableProgramIds, isRussian) {
+    programs.filterNot { p ->
+      (p.id in unavailableProgramIds) || (p.id == "urnetwork" && isRussian && !p.enabled)
+    }
   }
   val filtered = remember(all, q) {
     if (q.isBlank()) {
@@ -982,6 +985,7 @@ internal fun programIcon(id: String): ImageVector {
     "sing-box-lx" -> Icons.Outlined.Extension
     "hysteria2" -> Icons.Outlined.Extension
     "tgwsproxy" -> Icons.Outlined.AddCircleOutline
+    "urnetwork" -> Icons.Outlined.Extension
     else -> Icons.Outlined.Extension
   }
 }

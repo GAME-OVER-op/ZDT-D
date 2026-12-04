@@ -344,6 +344,12 @@ isProfileProgramType(program.type) -> {
         }
       }
 
+      program.id == "urnetwork" -> {
+        item {
+          UrnetworkSection(program = program, programs = programs, actions = actions, snackHost = snackHost)
+        }
+      }
+
       program.id == "sing-box" -> {
         item {
           SingBoxSection(program = program, programs = programs, actions = actions, snackHost = snackHost)

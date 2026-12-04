@@ -65,6 +65,18 @@ pub(in crate::api) fn handle_get_programs(stream: TcpStream) -> Result<()> {
         }));
     }
 
+    {
+        let installed = crate::programs::urnetwork::is_installed();
+        let active: EnabledActive = read_json(&active_json_path("urnetwork")).unwrap_or_default();
+        let enabled = installed && active.enabled;
+        out.push(json!({
+            "id": "urnetwork",
+            "name": program_display_name("urnetwork"),
+            "type": "single",
+            "enabled": enabled
+        }));
+    }
+
     // sing-box (profile-based, socks5-only)
     {
         let active: ProfilesActive = read_json(&singbox_active_path()).unwrap_or_default();

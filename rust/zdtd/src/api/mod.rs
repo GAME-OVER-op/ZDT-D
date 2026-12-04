@@ -44,6 +44,7 @@ fn handle_programs_subroutes(stream: TcpStream, method: &str, path: &str, header
 
     match seg.get(2).copied() {
         Some("tgwsproxy") => routes::programs::tgwsproxy::handle(stream, method, seg.as_slice(), headers, body, services_running),
+        Some("urnetwork") => routes::programs::urnetwork::handle(stream, method, seg.as_slice(), headers, body, services_running),
         Some("openvpn") => routes::programs::openvpn::handle(stream, method, seg.as_slice(), headers, body, services_running),
         Some("amneziawg") => routes::programs::amneziawg::handle(stream, method, seg.as_slice(), headers, body, services_running),
         Some("tun2socks") => routes::programs::tun2socks::handle(stream, method, seg.as_slice(), headers, body, services_running),

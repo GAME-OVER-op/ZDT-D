@@ -57,6 +57,7 @@ pub struct StatusReport {
     pub mihomo: UsageAgg,
     pub mieru: UsageAgg,
     pub tgwsproxy: UsageAgg,
+    pub urnetwork: UsageAgg,
     pub tun2proxy: UsageAgg, // combined tun2socks/tun2proxy helper processes
     pub tor: UsageAgg,
     pub t2s: UsageAgg,       // t2s used by opera-proxy, sing-box, wireproxy and tor
@@ -87,6 +88,7 @@ pub(crate) fn protected_pids() -> Vec<u32> {
     pids.extend(hysteria2_pids());
     pids.extend(wireproxy_pids());
     pids.extend(pidof_program(ProgramId::TgwsProxy));
+    pids.extend(urnetwork_pids());
     pids.extend(myproxy_t2s_pids());
     pids.extend(myprogram_main_pids());
     pids.extend(myprogram_t2s_pids());
@@ -176,6 +178,7 @@ fn collect_status_inner(wanted: Option<&[&str]>) -> Result<StatusReport> {
     let mihomo_tun2socks_pids = if want_helper("tun2proxy") { mihomo_tun2socks_pids() } else { Vec::new() };
     let mieru_pids = if want_program(ProgramId::Mieru) { mieru_pids() } else { Vec::new() };
     let tgwsproxy_pids = if want_program(ProgramId::TgwsProxy) { pidof_program(ProgramId::TgwsProxy) } else { Vec::new() };
+    let urnetwork_pids = if want_program(ProgramId::Urnetwork) { urnetwork_pids() } else { Vec::new() };
     let mieru_tun2proxy_pids = if want_helper("tun2proxy") { mieru_tun2proxy_pids() } else { Vec::new() };
     let mut tun2proxy_pids = Vec::new();
     tun2proxy_pids.extend(tun2socks_pids.iter().copied());
@@ -225,6 +228,7 @@ fn collect_status_inner(wanted: Option<&[&str]>) -> Result<StatusReport> {
         &mihomo_pids,
         &mieru_pids,
         &tgwsproxy_pids,
+        &urnetwork_pids,
         &tun2proxy_pids,
         &tor_pids,
         &t2s_all_pids,
@@ -259,6 +263,7 @@ fn collect_status_inner(wanted: Option<&[&str]>) -> Result<StatusReport> {
         mihomo: agg_from_map(&mihomo_pids, &usage),
         mieru: agg_from_map(&mieru_pids, &usage),
         tgwsproxy: agg_from_map(&tgwsproxy_pids, &usage),
+        urnetwork: agg_from_map(&urnetwork_pids, &usage),
         tun2proxy: agg_from_map(&tun2proxy_pids, &usage),
         tor: agg_from_map(&tor_pids, &usage),
         t2s: agg_from_map(&t2s_all_pids, &usage),
@@ -268,6 +273,17 @@ fn collect_status_inner(wanted: Option<&[&str]>) -> Result<StatusReport> {
             byedpi: agg_from_map(&operaproxy_byedpi, &usage),
         },
     })
+}
+
+fn urnetwork_pids() -> Vec<u32> {
+    let mut pids: Vec<u32> = crate::programs::urnetwork::proxy_socks_pids()
+        .into_iter()
+        .chain(crate::programs::urnetwork::provider_pids())
+        .filter_map(|p| u32::try_from(p).ok())
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
 }
 
 fn hysteria2_pids() -> Vec<u32> {

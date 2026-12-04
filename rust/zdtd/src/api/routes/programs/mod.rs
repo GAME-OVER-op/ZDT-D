@@ -12,6 +12,7 @@ pub(in crate::api) mod operaproxy;
 pub(in crate::api) mod singbox;
 pub(in crate::api) mod singbox_lx;
 pub(in crate::api) mod tgwsproxy;
+pub(in crate::api) mod urnetwork;
 pub(in crate::api) mod tor;
 pub(in crate::api) mod tun2socks;
 pub(in crate::api) mod wireproxy;

@@ -24,6 +24,7 @@ pub enum ProgramId {
     Mieru,
     ProxyInfo,
     BlockedQuic,
+    Urnetwork,
 }
 
 impl ProgramId {

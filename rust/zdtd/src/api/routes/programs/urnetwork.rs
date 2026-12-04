@@ -1,0 +1,189 @@
+use anyhow::Result;
+use serde_json::json;
+use std::collections::HashMap;
+use std::net::TcpStream;
+
+use super::super::super::{ContentReq, EnabledReq};
+use super::shared::{active_json_path, program_root, refresh_apps_after_save_if_running};
+use super::super::super::http::{write_empty_404, write_err, write_json, write_ok};
+use super::super::super::cache::invalidate_assignment_cache;
+use super::super::super::support::apps::validate_program_apps_content;
+use super::super::super::support::fs::{
+    read_json, read_text_or_empty, write_json_pretty, write_text_atomic,
+};
+use super::super::super::support::model::EnabledActive;
+
+use crate::programs::urnetwork::{load_setting, save_setting, load_ports, save_ports, UrnetworkSetting, PortJson};
+
+pub(in crate::api) fn handle(
+    stream: TcpStream,
+    method: &str,
+    seg: &[&str],
+    _headers: &HashMap<String, String>,
+    body: &[u8],
+    services_running: bool,
+) -> Result<()> {
+    match (method, seg) {
+        // --- urnetwork enabled
+        ("GET", ["api", "programs", "urnetwork"]) => {
+            let p = active_json_path("urnetwork");
+            let active: EnabledActive = read_json(&p).unwrap_or_default();
+            write_json(stream, 200, json!({"ok": true, "enabled": active.enabled}))
+        }
+        ("GET", ["api", "programs", "urnetwork", "enabled"]) => {
+            let p = active_json_path("urnetwork");
+            let active: EnabledActive = read_json(&p).unwrap_or_default();
+            write_json(stream, 200, json!({"ok": true, "enabled": active.enabled}))
+        }
+        ("PUT", ["api", "programs", "urnetwork", "enabled"]) => {
+            let res = (|| -> Result<()> {
+                let req: EnabledReq = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                let p = active_json_path("urnetwork");
+                let mut active: EnabledActive = read_json(&p).unwrap_or_default();
+                active.enabled = req.enabled;
+                write_json_pretty(&p, &active)?;
+                Ok(())
+            })();
+            match res {
+                Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
+        // --- urnetwork setting.json
+        ("GET", ["api", "programs", "urnetwork", "setting"]) => {
+            let setting = load_setting();
+            write_json(stream, 200, json!({
+                "ok": true,
+                "jwt": setting.jwt,
+                "country": setting.country,
+                "region": setting.region,
+                "city": setting.city,
+                "provider_id": setting.provider_id,
+                "share_enabled": setting.share_enabled,
+                "provider_addr": setting.provider_addr,
+            }))
+        }
+        ("PUT", ["api", "programs", "urnetwork", "setting"]) => {
+            let res = (|| -> Result<()> {
+                let req: UrnetworkSetting = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                save_setting(&req)?;
+                Ok(())
+            })();
+            match res {
+                Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
+        // --- urnetwork port.json
+        ("GET", ["api", "programs", "urnetwork", "ports"]) => {
+            let ports = load_ports();
+            write_json(stream, 200, json!({
+                "ok": true,
+                "proxy_port": ports.proxy_port,
+                "provider_port": ports.provider_port,
+                "t2s_port": ports.t2s_port,
+                "iface_mobile": ports.iface_mobile,
+                "iface_wifi": ports.iface_wifi,
+            }))
+        }
+        ("PUT", ["api", "programs", "urnetwork", "ports"]) => {
+            let res = (|| -> Result<()> {
+                let req: PortJson = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                save_ports(&req)?;
+                Ok(())
+            })();
+            match res {
+                Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
+        // --- urnetwork apps lists
+        ("GET", ["api", "programs", "urnetwork", "apps", "user"]) => {
+            let p = program_root("urnetwork").join("app/uid/user_program");
+            let res = read_text_or_empty(&p);
+            match res {
+                Ok(content) => write_json(stream, 200, json!({"ok": true, "content": content})),
+                Err(e) => write_err(stream, e),
+            }
+        }
+        ("PUT", ["api", "programs", "urnetwork", "apps", "user"]) => {
+            let res = (|| -> Result<()> {
+                let req: ContentReq = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                validate_program_apps_content(&req.content, "/api/programs/urnetwork/apps/user", "urnetwork", "common")?;
+                let p = program_root("urnetwork").join("app/uid/user_program");
+                write_text_atomic(&p, &req.content)?;
+                invalidate_assignment_cache();
+                refresh_apps_after_save_if_running(services_running, "urnetwork", None, "common")?;
+                Ok(())
+            })();
+            match res {
+                Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
+        ("GET", ["api", "programs", "urnetwork", "apps", "mobile"]) => {
+            let p = program_root("urnetwork").join("app/uid/mobile_program");
+            let res = read_text_or_empty(&p);
+            match res {
+                Ok(content) => write_json(stream, 200, json!({"ok": true, "content": content})),
+                Err(e) => write_err(stream, e),
+            }
+        }
+        ("PUT", ["api", "programs", "urnetwork", "apps", "mobile"]) => {
+            let res = (|| -> Result<()> {
+                let req: ContentReq = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                validate_program_apps_content(&req.content, "/api/programs/urnetwork/apps/mobile", "urnetwork", "mobile")?;
+                let p = program_root("urnetwork").join("app/uid/mobile_program");
+                write_text_atomic(&p, &req.content)?;
+                invalidate_assignment_cache();
+                refresh_apps_after_save_if_running(services_running, "urnetwork", None, "mobile")?;
+                Ok(())
+            })();
+            match res {
+                Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
+        ("GET", ["api", "programs", "urnetwork", "apps", "wifi"]) => {
+            let p = program_root("urnetwork").join("app/uid/wifi_program");
+            let res = read_text_or_empty(&p);
+            match res {
+                Ok(content) => write_json(stream, 200, json!({"ok": true, "content": content})),
+                Err(e) => write_err(stream, e),
+            }
+        }
+        ("PUT", ["api", "programs", "urnetwork", "apps", "wifi"]) => {
+            let res = (|| -> Result<()> {
+                let req: ContentReq = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                validate_program_apps_content(&req.content, "/api/programs/urnetwork/apps/wifi", "urnetwork", "wifi")?;
+                let p = program_root("urnetwork").join("app/uid/wifi_program");
+                write_text_atomic(&p, &req.content)?;
+                invalidate_assignment_cache();
+                refresh_apps_after_save_if_running(services_running, "urnetwork", None, "wifi")?;
+                Ok(())
+            })();
+            match res {
+                Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
+        // --- urnetwork save (deprecated, kept for backward compat)
+        ("POST", ["api", "programs", "urnetwork", "save"]) => {
+            write_ok(stream)
+        }
+
+        _ => write_empty_404(stream),
+    }
+}

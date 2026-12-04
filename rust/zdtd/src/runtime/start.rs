@@ -12,7 +12,7 @@ use crate::{
     iptables::backup as iptables_backup,
     programs::components,
     programs::registry::{self as program, ProgramId},
-    programs::{amneziawg, byedpi, dnscrypt, dpitunnel, myproxy, myprogram, nfqws, nfqws::secondary as nfqws2, openvpn, operaproxy, tor, tgwsproxy, tun2socks, myvpn, mihomo, mieru},
+    programs::{amneziawg, byedpi, dnscrypt, dpitunnel, myproxy, myprogram, nfqws, nfqws::secondary as nfqws2, openvpn, operaproxy, tor, tgwsproxy, tun2socks, myvpn, mihomo, mieru, urnetwork},
     programs::{singbox, singbox::lx as singbox_lx, wireproxy, hysteria2},
     features::stats,
     settings,
@@ -307,6 +307,11 @@ pub fn start_full() -> Result<()> {
     // Start it last to avoid interfering with other startup logic.
     start_best_effort(ProgramId::OperaProxy.canonical(), || {
         operaproxy::start_if_enabled_with_settings(runtime_plan.api_settings())
+    });
+
+    // URnetwork (local proxy-socks + optional provider, routed via t2s)
+    start_best_effort(ProgramId::Urnetwork.canonical(), || {
+        urnetwork::start_if_enabled(runtime_plan.api_settings())
     });
 
     crate::features::captive_portal::sync_from_settings_best_effort();
@@ -605,6 +610,14 @@ fn enabled_runtime_processes_look_complete() -> bool {
         }
     }
 
+    if urnetwork_enabled() {
+        expected_any = true;
+        if !urnetwork::is_running() {
+            log::info!("runtime adoption: urnetwork is enabled but process count is 0");
+            return false;
+        }
+    }
+
     if tgwsproxy_enabled() {
         expected_any = true;
         if !tgwsproxy::is_running() {
@@ -643,6 +656,10 @@ fn operaproxy_enabled() -> bool {
     simple_enabled_json(ProgramId::OperaProxy)
 }
 
+fn urnetwork_enabled() -> bool {
+    simple_enabled_json(ProgramId::Urnetwork)
+}
+
 fn tgwsproxy_enabled() -> bool {
     tgwsproxy::load_effective_enabled().map(|v| v.enabled).unwrap_or(false)
 }
@@ -666,6 +683,7 @@ fn actual_runtime_has_services() -> bool {
             || r.myprogram.count > 0
             || r.tor.count > 0
             || r.opera.opera.count > 0
+            || r.urnetwork.count > 0
             || r.dnscrypt.count > 0
             || r.openvpn.count > 0
             || r.amneziawg.count > 0
@@ -694,7 +712,8 @@ fn runtime_uses_iptables_paths() -> bool {
         || profile_program_has_routed_app_outputs(ProgramId::SingBox)
         || profile_program_has_routed_app_outputs(ProgramId::SingBoxLx)
         || profile_program_has_routed_app_outputs(ProgramId::Hysteria2)
-        || (tor_enabled() && tor_has_routed_app_outputs());
+        || (tor_enabled() && tor_has_routed_app_outputs())
+        || (urnetwork_enabled() && urnetwork_has_routed_app_outputs());
 
     match stats::collect_status() {
         Ok(r) => {
@@ -714,6 +733,13 @@ fn runtime_uses_iptables_paths() -> bool {
         }
         Err(_) => app_routing,
     }
+}
+
+fn urnetwork_has_routed_app_outputs() -> bool {
+    let root = program::working_program_root(ProgramId::Urnetwork).join("app/out");
+    ["user_program", "mobile_program", "wifi_program"]
+        .iter()
+        .any(|f| count_valid_uid_pairs_runtime(&root.join(f)) > 0)
 }
 
 fn tor_has_routed_app_outputs() -> bool {
@@ -1003,6 +1029,7 @@ fn any_main_service_running(plan: &RuntimePlan) -> bool {
         ProgramId::MyProgram.canonical(),
         ProgramId::Tor.canonical(),
         ProgramId::OperaProxy.canonical(),
+        ProgramId::Urnetwork.canonical(),
     ];
     if dnscrypt_expected {
         wait_probe.push(ProgramId::DnsCrypt.canonical());
@@ -1023,6 +1050,7 @@ fn any_main_service_running(plan: &RuntimePlan) -> bool {
                 || r.tor.count > 0
                 || r.opera.opera.count > 0
                 || (tgwsproxy_expected && tgwsproxy::is_running())
+                || r.urnetwork.count > 0
                 || (dnscrypt_expected && r.dnscrypt.count > 0)
                 || (openvpn_expected && openvpn::is_running())
                 || (amneziawg_expected && amneziawg::is_running())

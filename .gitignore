@@ -75,3 +75,4 @@ build-tail.log
 /plugin/.gradle/
 /plugin/build/
 /plugin/app/build/
+.opencode/

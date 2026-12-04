@@ -143,6 +143,7 @@ fn known_binaries() -> &'static [ManagedBinary] {
         ManagedBinary { id: "mihomo", display_name: "Mihomo", binary: "mihomo", allow_freeze: true, allow_affinity: true },
         ManagedBinary { id: "mieru", display_name: "mieru", binary: "mieru", allow_freeze: true, allow_affinity: true },
         ManagedBinary { id: "tor", display_name: "Tor", binary: "torproxy", allow_freeze: true, allow_affinity: true },
+        ManagedBinary { id: "urnetwork", display_name: "URnetwork", binary: "proxy-socks", allow_freeze: true, allow_affinity: true },
         ManagedBinary { id: "lyrebird", display_name: "Lyrebird", binary: "lyrebird", allow_freeze: true, allow_affinity: true },
     ]
 }

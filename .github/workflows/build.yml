@@ -66,6 +66,7 @@ env:
   LYREBIRD_REF: "main"
   TG_WS_PROXY_REF: "v1.6.4"
   HEV_SOCKS5_TUNNEL_REF: "2.18.0"
+  URNETWORK_PROVIDER_REF: "v2026.3.23-895075980"
 
 permissions:
   contents: write
@@ -4613,7 +4614,7 @@ jobs:
           retention-days: 1
 
   module_binaries_ready:
-    name: Module binaries ready (OpenVPN + AmneziaWG + wireproxy + tun2socks + mihomo + sing-box + sing-box-lx + tg-ws-proxy + hysteria2 + byedpi + dnscrypt + mieru + opera-proxy + DPITunnel + Tor + lyrebird + nfqws + nfqws2)
+    name: Module binaries ready (OpenVPN + AmneziaWG + wireproxy + tun2socks + mihomo + sing-box + sing-box-lx + tg-ws-proxy + hysteria2 + byedpi + dnscrypt + mieru + opera-proxy + DPITunnel + Tor + lyrebird + nfqws + nfqws2 + urnetwork)
     runs-on: ubuntu-latest
     needs:
       - build_openvpn
@@ -4634,6 +4635,7 @@ jobs:
       - build_lyrebird
       - build_nfqws
       - build_nfqws2
+      - build_urnetwork
     if: >-
       needs.build_openvpn.result == 'success' &&
       needs.build_amneziawg.result == 'success' &&
@@ -4652,7 +4654,8 @@ jobs:
       needs.build_torproxy.result == 'success' &&
       needs.build_lyrebird.result == 'success' &&
       needs.build_nfqws.result == 'success' &&
-      needs.build_nfqws2.result == 'success'
+      needs.build_nfqws2.result == 'success' &&
+      needs.build_urnetwork.result == 'success'
 
     steps:
       - name: Mark module binaries ready
@@ -4974,6 +4977,11 @@ jobs:
         with:
           name: nfqws2-arm64
           path: out/artifacts/nfqws2/arm64
+      - name: Download urnetwork arm64
+        uses: actions/download-artifact@v8
+        with:
+          name: urnetwork-arm64
+          path: out/artifacts/urnetwork/arm64
       - name: Download zdtd arm32
         uses: actions/download-artifact@v8
         with:
@@ -5090,7 +5098,9 @@ jobs:
 
           MODULE_BUILD_DIR="out/module_build/module_root"
           MODULE_ZIP="out/module/zdt_module.zip"
-          BINARIES="zdtd t2s d2s openvpn amneziawg-go awg wireproxy tun2socks mihomo sing-box sing-box-lx tg-ws-proxy hysteria2 byedpi dnscrypt mieru opera-proxy dpitunnel-cli torproxy lyrebird nfqws nfqws2"
+          BINARIES="zdtd t2s d2s openvpn amneziawg-go awg wireproxy tun2socks mihomo sing-box sing-box-lx tg-ws-proxy hysteria2 byedpi dnscrypt mieru opera-proxy dpitunnel-cli torproxy lyrebird nfqws nfqws2 proxy-socks urnetwork-provider"
+          # These binaries are only built for arm64 and are silently skipped for arm32.
+          ARM64_ONLY_BINARIES="proxy-socks urnetwork-provider"
 
           require_file() {
             local path="$1"
@@ -5123,6 +5133,8 @@ jobs:
               lyrebird) echo "out/artifacts/lyrebird/$arch/lyrebird" ;;
               nfqws) echo "out/artifacts/nfqws/$arch/nfqws" ;;
               nfqws2) echo "out/artifacts/nfqws2/$arch/nfqws2" ;;
+              proxy-socks) echo "out/artifacts/urnetwork/$arch/proxy-socks" ;;
+              urnetwork-provider) echo "out/artifacts/urnetwork/$arch/urnetwork-provider" ;;
               *) echo "::error::Unknown binary: $bin"; exit 1 ;;
             esac
           }
@@ -5176,6 +5188,9 @@ jobs:
               arm32) module_arch="arm-v7a" ;;
             esac
             for bin in $BINARIES; do
+              if [[ "$arch" == "arm32" ]] && [[ " $ARM64_ONLY_BINARIES " == *" $bin "* ]]; then
+                continue
+              fi
               src="$(artifact_path "$arch" "$bin")"
               require_file "$src"
               cp -f "$src" "$MODULE_BUILD_DIR/prebuilt/bin/$module_arch/$bin"
@@ -5190,7 +5205,7 @@ jobs:
           for component_asset in \
             nfqws.zip nfqws2.zip byedpi.zip dpitunnel.zip opera_proxy.zip \
             sing_box.zip hysteria2.zip wireproxy.zip openvpn.zip amneziawg.zip \
-            mihomo.zip mieru.zip tor.zip; do
+            mihomo.zip mieru.zip tor.zip urnetwork.zip; do
             require_file "out/technical/module-components/$component_asset"
             unzip -t "out/technical/module-components/$component_asset" >/dev/null
           done
@@ -5259,6 +5274,159 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/publish-build-status.sh archives done preparing "Module archive is ready"
+
+  build_urnetwork:
+    name: build urnetwork arm64 (proxy-socks + provider)
+    runs-on: ubuntu-latest
+    needs: build_gate
+    if: needs.build_gate.outputs.should_build == 'true'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '${{ env.GO_VERSION }}'
+          cache: false
+
+      - name: Prepare Android SDK paths for cgo
+        run: |
+          set -euo pipefail
+          ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          ANDROID_HOME="$ANDROID_SDK_ROOT"
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)"
+          fi
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            echo "::error::sdkmanager not found under $ANDROID_SDK_ROOT"
+            exit 1
+          fi
+          SDKMANAGER_BIN_DIR="$(dirname "$SDKMANAGER")"
+          {
+            echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "SDKMANAGER=$SDKMANAGER"
+            echo "PATH=$SDKMANAGER_BIN_DIR:$PATH"
+          } >> "$GITHUB_ENV"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+
+      - name: Install Android NDK for cgo
+        run: |
+          set -euo pipefail
+          NDK_VERSION="$NATIVE_NDK_VERSION"
+          install_sdk_package() {
+            local pkg="$1"
+            local attempt
+            for attempt in 1 2 3 4 5; do
+              echo "sdkmanager install $pkg: attempt $attempt/5"
+              if "$SDKMANAGER" "$pkg"; then
+                return 0
+              fi
+              rm -rf "$ANDROID_SDK_ROOT/.temp" "$ANDROID_SDK_ROOT/.downloadIntermediates" 2>/dev/null || true
+              sleep $((attempt * 8))
+            done
+            echo "::error::Unable to install Android SDK package: $pkg"
+            return 1
+          }
+          if [[ ! -d "$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" ]]; then
+            install_sdk_package "ndk;$NDK_VERSION"
+          fi
+          NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          if [[ ! -d "$NDK_ROOT" ]]; then
+            echo "::warning::Expected NDK not found at $NDK_ROOT, falling back to latest installed NDK"
+            NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$(ls "$ANDROID_SDK_ROOT/ndk" | sort -V | tail -1)"
+          fi
+          NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ANDROID_CC="$NDK_BIN/aarch64-linux-android24-clang"
+          ANDROID_CXX="$NDK_BIN/aarch64-linux-android24-clang++"
+          ANDROID_AR="$NDK_BIN/llvm-ar"
+          ANDROID_RANLIB="$NDK_BIN/llvm-ranlib"
+          if [[ ! -x "$ANDROID_CC" ]]; then
+            echo "::error::Android C compiler not found: $ANDROID_CC"
+            exit 1
+          fi
+          {
+            echo "NDK_ROOT=$NDK_ROOT"
+            echo "ANDROID_NDK_ROOT=$NDK_ROOT"
+            echo "ANDROID_NDK_HOME=$NDK_ROOT"
+            echo "PATH=$NDK_BIN:$PATH"
+            echo "CC=$ANDROID_CC"
+            echo "CXX=$ANDROID_CXX"
+            echo "AR=$ANDROID_AR"
+            echo "RANLIB=$ANDROID_RANLIB"
+          } >> "$GITHUB_ENV"
+
+      - name: Build proxy-socks for Android arm64
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          set -euo pipefail
+          WORK="$PWD/out/build/urnetwork-arm64"
+          SRC="$WORK/src"
+          ARTIFACT_DIR="$PWD/out/artifacts/urnetwork/arm64"
+          rm -rf "$WORK"
+          mkdir -p "$SRC" "$ARTIFACT_DIR"
+
+          echo "=== Clone urnetwork/proxy ==="
+          git clone --depth 1 https://github.com/urnetwork/proxy.git "$SRC/proxy"
+          cd "$SRC/proxy/socks"
+          PROXY_COMMIT="$(git rev-parse HEAD)"
+          echo "proxy-socks source: https://github.com/urnetwork/proxy commit $PROXY_COMMIT"
+
+          echo "=== Build proxy-socks for android/arm64 (cgo) ==="
+          test -n "${CC:-}" || { echo "::error::CC is not configured for proxy-socks cgo"; exit 1; }
+          "$CC" --version | head -1
+
+          GOOS=android \
+          GOARCH=arm64 \
+          CGO_ENABLED=1 \
+            go build \
+              -v \
+              -trimpath \
+              -ldflags="-s -w -buildid=" \
+              -o "$ARTIFACT_DIR/proxy-socks" \
+              .
+
+          chmod 755 "$ARTIFACT_DIR/proxy-socks"
+          file "$ARTIFACT_DIR/proxy-socks"
+          readelf -h "$ARTIFACT_DIR/proxy-socks" | grep -E 'Class:|Machine:'
+
+      - name: Download provider binary for Android arm64
+        run: |
+          set -euo pipefail
+          ARTIFACT_DIR="out/artifacts/urnetwork/arm64"
+          PROVIDER_VERSION="${URNETWORK_PROVIDER_REF#v}"
+          PROVIDER_TAR="urnetwork-provider-$PROVIDER_VERSION.tar.gz"
+          PROVIDER_URL="https://github.com/urnetwork/connect/releases/download/$URNETWORK_PROVIDER_REF/$PROVIDER_TAR"
+
+          echo "=== Download provider from $PROVIDER_URL ==="
+          curl -sL "$PROVIDER_URL" -o "/tmp/$PROVIDER_TAR"
+          mkdir -p /tmp/provider-extract
+          tar xzf "/tmp/$PROVIDER_TAR" -C /tmp/provider-extract linux/arm64/provider
+          mv /tmp/provider-extract/linux/arm64/provider "$ARTIFACT_DIR/urnetwork-provider"
+          chmod 755 "$ARTIFACT_DIR/urnetwork-provider"
+          file "$ARTIFACT_DIR/urnetwork-provider"
+          readelf -h "$ARTIFACT_DIR/urnetwork-provider" | grep -E 'Class:|Machine:'
+
+      - name: Verify urnetwork artifacts
+        run: |
+          set -euo pipefail
+          ARTIFACT_DIR="out/artifacts/urnetwork/arm64"
+          test -s "$ARTIFACT_DIR/proxy-socks" || { echo "::error::proxy-socks binary missing"; exit 1; }
+          test -s "$ARTIFACT_DIR/urnetwork-provider" || { echo "::error::urnetwork-provider binary missing"; exit 1; }
+          ls -lh "$ARTIFACT_DIR"
+
+      - name: Upload urnetwork binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: urnetwork-arm64
+          path: out/artifacts/urnetwork/arm64/
+          retention-days: 1
 
   build_tg_ws_proxy:
     name: build tg-ws-proxy ${{ matrix.abi }}
@@ -7135,7 +7303,7 @@ jobs:
           MODULE_UPLOAD_ATTEMPTS="$UPLOAD_ATTEMPTS"
 
           MODULE_COMPONENT_DIR="out/technical/module-components"
-          MODULE_COMPONENT_ASSETS="nfqws.zip nfqws2.zip byedpi.zip dpitunnel.zip opera_proxy.zip sing_box.zip hysteria2.zip wireproxy.zip openvpn.zip amneziawg.zip mihomo.zip mieru.zip tor.zip"
+          MODULE_COMPONENT_ASSETS="nfqws.zip nfqws2.zip byedpi.zip dpitunnel.zip opera_proxy.zip sing_box.zip hysteria2.zip wireproxy.zip openvpn.zip amneziawg.zip mihomo.zip mieru.zip tor.zip urnetwork.zip"
           for component_asset in $MODULE_COMPONENT_ASSETS; do
             component_path="$MODULE_COMPONENT_DIR/$component_asset"
             test -s "$component_path" || { echo "::error::Module component technical asset is missing: $component_path"; exit 1; }

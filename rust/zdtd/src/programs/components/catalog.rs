@@ -27,6 +27,7 @@ const COMPONENTS: &[ComponentDef] = &[
     ComponentDef { id: "mieru", asset: "mieru.zip", files: &["mieru"], program_ids: &["mieru"] },
     ComponentDef { id: "tor", asset: "tor.zip", files: &["torproxy", "lyrebird"], program_ids: &["tor"] },
     ComponentDef { id: "tgwsproxy", asset: "tg_ws_proxy.zip", files: &["tg-ws-proxy"], program_ids: &["tgwsproxy"] },
+    ComponentDef { id: "urnetwork", asset: "urnetwork.zip", files: &["proxy-socks", "urnetwork-provider"], program_ids: &["urnetwork"] },
 ];
 
 fn executable(name: &str) -> bool {

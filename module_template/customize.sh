@@ -252,6 +252,11 @@ if [ -f "$ZDTD_COMPONENTS_FILE" ]; then
   if grep -Fqx "tgwsproxy" "$ZDTD_COMPONENTS_FILE" 2>/dev/null && [ -x "$OLD_MODULE_BIN/tg-ws-proxy" ]; then
     cp -pf "$OLD_MODULE_BIN/tg-ws-proxy" "$PRESERVE_DIR/tg-ws-proxy" 2>/dev/null || warn "Unable to snapshot tg-ws-proxy before module update"
   fi
+  if grep -Fqx "urnetwork" "$ZDTD_COMPONENTS_FILE" 2>/dev/null; then
+    [ -x "$OLD_MODULE_BIN/proxy-socks" ] && cp -pf "$OLD_MODULE_BIN/proxy-socks" "$PRESERVE_DIR/proxy-socks" 2>/dev/null
+    [ -x "$OLD_MODULE_BIN/urnetwork-provider" ] && cp -pf "$OLD_MODULE_BIN/urnetwork-provider" "$PRESERVE_DIR/urnetwork-provider" 2>/dev/null
+    true
+  fi
 fi
 
 rm -rf "$BINDIR" 2>/dev/null || true
@@ -289,6 +294,7 @@ zdt_binary_selected() {
     mieru) zdt_component_selected "mieru" ;;
     sing-box-lx) zdt_component_selected "sing-box-lx" ;;
     tg-ws-proxy) zdt_component_selected "tgwsproxy" ;;
+    proxy-socks|urnetwork-provider) zdt_component_selected "urnetwork" ;;
     torproxy|lyrebird) zdt_component_selected "tor" ;;
     *)
       # Unknown future bundled binaries stay installed when no whitelist exists,
@@ -326,6 +332,10 @@ fi
 if zdt_component_selected "tgwsproxy" && [ -f "$PRESERVE_DIR/tg-ws-proxy" ]; then
   cp -pf "$PRESERVE_DIR/tg-ws-proxy" "$BINDIR/tg-ws-proxy" 2>/dev/null || fail "Unable to restore tg-ws-proxy after module update"
 fi
+if zdt_component_selected "urnetwork"; then
+  [ -f "$PRESERVE_DIR/proxy-socks" ] && { cp -pf "$PRESERVE_DIR/proxy-socks" "$BINDIR/proxy-socks" 2>/dev/null || fail "Unable to restore proxy-socks after module update"; }
+  [ -f "$PRESERVE_DIR/urnetwork-provider" ] && { cp -pf "$PRESERVE_DIR/urnetwork-provider" "$BINDIR/urnetwork-provider" 2>/dev/null || fail "Unable to restore urnetwork-provider after module update"; }
+fi
 rm -rf "$PRESERVE_DIR" 2>/dev/null || true
 
 ui_print "## Installed bundled binaries: $SELECTED_COUNT; skipped: $SKIPPED_COUNT"
@@ -334,7 +344,7 @@ ui_print "## Installed bundled binaries: $SELECTED_COUNT; skipped: $SKIPPED_COUN
 # Technical_Assets archive. Drop only the generic standalone metadata so the Android UI never
 # displays an old standalone version next to the freshly packaged module binary.
 GENERIC_COMPONENT_INFO_DIR="/data/adb/ZDT-D/component-info"
-for component_id in nfqws nfqws2 byedpi dpitunnel operaproxy sing-box hysteria2 wireproxy openvpn amneziawg mihomo mieru tor; do
+for component_id in nfqws nfqws2 byedpi dpitunnel operaproxy sing-box hysteria2 wireproxy openvpn amneziawg mihomo mieru tor urnetwork; do
   rm -f "$GENERIC_COMPONENT_INFO_DIR/$component_id.json" 2>/dev/null || true
 done
 

@@ -64,7 +64,7 @@ fn app_domain(program_id: &str) -> Option<&'static str> {
         // marker is ignored by package conflict parsing, and blockedquic has no app
         // routing domain so QUIC blocking may coexist with VPN/netd routing.
         "vpn-netd" | "openvpn" | "amneziawg" | "tun2socks" | "myvpn" | "mihomo" | "mieru" | "sing-box" | "sing-box-lx" | "wireguard" => Some("exclusive_network"),
-        "operaproxy" | "wireproxy" | "myproxy" | "myprogram" | "tor" | "dpitunnel" | "byedpi" | "hysteria2" => Some("tunnel"),
+        "operaproxy" | "wireproxy" | "myproxy" | "myprogram" | "tor" | "dpitunnel" | "byedpi" | "hysteria2" | "urnetwork" => Some("tunnel"),
         "nfqws" | "nfqws2" => Some("zapret"),
         // blockedquic only conflicts with proxyInfo protection; it must not block VPN/tunnel app lists.
         _ => None,
@@ -147,6 +147,17 @@ pub(in crate::api) fn collect_assignment_files_uncached() -> Vec<AppAssignmentFi
             kind,
             program_root("operaproxy").join(format!("app/uid/{fname}")),
             format!("/api/programs/operaproxy/apps/{kind}"),
+        );
+    }
+    for kind in ["user", "mobile", "wifi"] {
+        let fname = match kind { "user" => "user_program", "mobile" => "mobile_program", "wifi" => "wifi_program", _ => continue };
+        push_assignment_file(
+            &mut out,
+            "urnetwork",
+            None,
+            kind,
+            program_root("urnetwork").join(format!("app/uid/{fname}")),
+            format!("/api/programs/urnetwork/apps/{kind}"),
         );
     }
     push_assignment_file(

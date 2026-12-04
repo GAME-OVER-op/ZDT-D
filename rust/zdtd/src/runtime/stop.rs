@@ -35,6 +35,7 @@ fn stop_process_groups_parallel() -> Result<()> {
 
     jobs.push(thread::spawn(|| kill_by_any(crate::programs::byedpi::PROCESS_NAMES)));
     jobs.push(thread::spawn(|| kill_by_any(crate::programs::operaproxy::PROCESS_NAMES)));
+    jobs.push(thread::spawn(|| kill_by_any(crate::programs::urnetwork::PROCESS_NAMES)));
 
     // Shared helper processes are not standalone ProgramId entries.
     jobs.push(thread::spawn(|| kill_by_name("d2s")));

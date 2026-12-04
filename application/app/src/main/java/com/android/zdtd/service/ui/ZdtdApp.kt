@@ -1748,7 +1748,7 @@ private fun MainShell(
               modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = floatingTopBarReserve)
-                .zIndex(1.5f),
+                .zIndex(13f),
             ) {
               AppUpdateBanner(
                 state = appUpdate,

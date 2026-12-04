@@ -5284,6 +5284,9 @@ jobs:
           git clone --depth 1 https://github.com/urnetwork/proxy.git "$SRC/proxy"
           git clone --depth 1 https://github.com/urnetwork/connect.git "$SRC/connect"
           git clone --depth 1 https://github.com/urnetwork/userwireguard.git "$SRC/userwireguard"
+          git clone --depth 1 https://github.com/urnetwork/gvisor.git "$SRC/gvisor"
+          git clone --depth 1 https://github.com/urnetwork/quic-go.git "$SRC/quic-go"
+          git clone --depth 1 https://github.com/urnetwork/glog.git "$SRC/glog"
           PROXY_COMMIT="$(git -C "$SRC/proxy" rev-parse HEAD)"
           echo "proxy-socks source: https://github.com/urnetwork/proxy commit $PROXY_COMMIT"
 

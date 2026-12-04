@@ -5280,18 +5280,15 @@ jobs:
           rm -rf "$WORK"
           mkdir -p "$SRC" "$ARTIFACT_DIR"
 
-          echo "=== Clone urnetwork/proxy ==="
+          echo "=== Clone urnetwork/proxy and dependencies ==="
           git clone --depth 1 https://github.com/urnetwork/proxy.git "$SRC/proxy"
+          git clone --depth 1 https://github.com/urnetwork/connect.git "$SRC/connect"
+          git clone --depth 1 https://github.com/urnetwork/userwireguard.git "$SRC/userwireguard"
           PROXY_COMMIT="$(git -C "$SRC/proxy" rev-parse HEAD)"
           echo "proxy-socks source: https://github.com/urnetwork/proxy commit $PROXY_COMMIT"
 
-          echo "=== Remove relative path replacements from go.mod ==="
-          cd "$SRC/proxy"
-          go mod edit -dropreplace=github.com/urnetwork/userwireguard -dropreplace=github.com/urnetwork/connect
-          go mod tidy
-          cd "$SRC/proxy/socks"
-
           echo "=== Build proxy-socks for android/arm64 (cgo) ==="
+          cd "$SRC/proxy/socks"
           test -n "${CC:-}" || { echo "::error::CC is not configured for proxy-socks cgo"; exit 1; }
           "$CC" --version | head -1
 

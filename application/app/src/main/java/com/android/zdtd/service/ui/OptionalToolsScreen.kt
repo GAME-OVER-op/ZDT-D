@@ -70,10 +70,13 @@ fun OptionalToolsScreen(
   components: List<ApiModels.Component>,
   rootComponentStates: Map<String, RootBinaryComponentState>,
   actions: ZdtdActions,
+  onOpenUrnetwork: () -> Unit,
   topContentPadding: Dp = 0.dp,
   bottomContentPadding: Dp = 0.dp,
 ) {
   var releasesTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+  val isRussian = rememberIsRussianAppLanguage()
+  val urnetwork = RootBinaryComponentCatalog.urnetwork
   val eligibleReleases = remember { ToolReleaseCatalog.eligibleIds(ToolReleaseCatalog.currentAbi()) }
   var binaryVersions by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var pendingVersions by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -139,10 +142,16 @@ fun OptionalToolsScreen(
       )
     }
     RootBinaryComponentCatalog.moduleComponents.forEach { spec ->
+      val isUrnetwork = spec == urnetwork
+      val daemonState = components.firstOrNull { it.id == spec.id }
+      val localState = rootComponentStates[spec.id] ?: RootBinaryComponentState(id = spec.id)
+      val installed = if (localState.isWorking || (isUrnetwork && localState.statusResolved)) {
+        localState.installed
+      } else {
+        daemonState?.installed ?: localState.installed
+      }
+      if (isUrnetwork && (!spec.supportsDevice() || (isRussian && !installed))) return@forEach
       item(key = "component-${spec.id}") {
-        val daemonState = components.firstOrNull { it.id == spec.id }
-        val localState = rootComponentStates[spec.id] ?: RootBinaryComponentState(id = spec.id)
-        val installed = if (localState.isWorking) localState.installed else daemonState?.installed ?: localState.installed
         GenericRootComponentCard(
           title = spec.displayName,
           iconRes = programIconRes(spec.id),
@@ -152,6 +161,7 @@ fun OptionalToolsScreen(
           versionLoading = versionLoading(spec.id),
           onInstall = { actions.installRootComponent(spec.id) },
           onRemove = { actions.removeRootComponent(spec.id) },
+          onOpenSettings = onOpenUrnetwork.takeIf { isUrnetwork },
           onShowReleases = if (spec.id in eligibleReleases) {
             { releasesTarget = spec.id to spec.displayName }
           } else null,
@@ -250,6 +260,7 @@ private fun GenericRootComponentCard(
   versionLoading: Boolean,
   onInstall: () -> Unit,
   onRemove: () -> Unit,
+  onOpenSettings: (() -> Unit)? = null,
   onShowReleases: (() -> Unit)? = null,
 ) {
   val statusText = when {
@@ -280,6 +291,7 @@ private fun GenericRootComponentCard(
     errorText = state.errorMessage,
     onInstall = onInstall,
     onRemove = onRemove,
+    onOpenSettings = onOpenSettings,
     onShowReleases = onShowReleases,
   )
 }
@@ -304,6 +316,7 @@ private fun OptionalBinaryUtilityCard(
   errorText: String?,
   onInstall: () -> Unit,
   onRemove: () -> Unit,
+  onOpenSettings: (() -> Unit)? = null,
   onShowReleases: (() -> Unit)? = null,
 ) {
   val accentColor = if (installed) Color(0xFF22C55E) else MaterialTheme.colorScheme.primary
@@ -399,16 +412,21 @@ private fun OptionalBinaryUtilityCard(
           }
         }
         if (installed) {
+          val settingsEnabled = onOpenSettings != null && !isWorking
           Button(
-            onClick = {},
-            enabled = false,
+            onClick = { onOpenSettings?.invoke() },
+            enabled = settingsEnabled,
             modifier = Modifier
               .weight(1f)
-              .tvFocusHighlight(RoundedCornerShape(18.dp), false),
+              .tvFocusHighlight(RoundedCornerShape(18.dp), settingsEnabled),
           ) {
-            Icon(Icons.Outlined.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            Text(stringResource(R.string.optional_tools_status_installed))
+            if (onOpenSettings == null) {
+              Icon(Icons.Outlined.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.size(8.dp))
+              Text(stringResource(R.string.optional_tools_status_installed))
+            } else {
+              Text(stringResource(R.string.urnetwork_tab_settings))
+            }
           }
           OutlinedButton(
             onClick = onRemove,

@@ -31,6 +31,7 @@ import com.android.zdtd.service.components.RootBinaryComponentCatalog
 import com.android.zdtd.service.components.RootBinaryComponentRepository
 import com.android.zdtd.service.components.RootBinaryComponentStage
 import com.android.zdtd.service.components.RootBinaryComponentState
+import com.android.zdtd.service.components.selectUrnetworkForModuleInstall
 import com.android.zdtd.service.io.ExternalTextImport
 import com.android.zdtd.service.io.StrategicUploadResult
 import com.android.zdtd.service.io.VpnConfigFile
@@ -178,6 +179,7 @@ data class SetupUiState(
   /** Online distribution only: logical tools selected for the initial module install. */
   val installComponentsResolved: Boolean = false,
   val installSelectedComponents: Set<String> = emptySet(),
+  val retainUrnetworkOnInstall: Boolean = false,
   val showZygiskInstallConfirm: Boolean = false,
   val showKsuApatchZygiskWarning: Boolean = false,
   val showZygiskInstallRecoveryDialog: Boolean = false,
@@ -2324,6 +2326,20 @@ private fun clearDownloadedUpdateApk() {
     return installed
   }
 
+  private fun shouldRetainUrnetworkOnInstall(): Boolean {
+    val spec = RootBinaryComponentCatalog.urnetwork
+    return spec.supportsDevice() && (rootBinaryComponentRepository.isInstalled(spec) ||
+      root.readEnabledFlag("/data/adb/modules/ZDT-D/working_folder/urnetwork/active.json") == true)
+  }
+
+  private fun moduleSelectionWithUrnetwork(selected: Set<String>, retain: Boolean): Set<String> =
+    selectUrnetworkForModuleInstall(
+      selected = selected,
+      supportsArm64 = RootBinaryComponentCatalog.urnetwork.supportsDevice(),
+      isRussian = AppLanguageSupport.isRussianAppLanguage(root.getAppLanguageMode(), ctx.resources.configuration),
+      retain = retain,
+    )
+
   override fun refreshInstallComponentSelection() {
     if (!isOnlineModuleDistribution()) {
       _setup.update {
@@ -2336,13 +2352,15 @@ private fun clearDownloadedUpdateApk() {
     }
     if (_rootState.value != RootState.GRANTED) return
     launchIO {
+      val retainUrnetwork = shouldRetainUrnetworkOnInstall()
       val saved = runCatching { componentSelectionStore.read() }.getOrNull()
       val selected = (saved ?: inferInstalledModuleComponents())
         .intersect(ComponentSelectionStore.allowedStateIds)
       _setup.update {
         it.copy(
           installComponentsResolved = true,
-          installSelectedComponents = selected,
+          installSelectedComponents = moduleSelectionWithUrnetwork(selected, retainUrnetwork),
+          retainUrnetworkOnInstall = retainUrnetwork,
         )
       }
     }
@@ -2351,6 +2369,7 @@ private fun clearDownloadedUpdateApk() {
   override fun setInstallComponentSelected(componentId: String, selected: Boolean) {
     if (!isOnlineModuleDistribution() || _rootState.value != RootState.GRANTED || _setup.value.installing) return
     if (componentId !in ComponentSelectionStore.allowedStateIds) return
+    if (componentId == RootBinaryComponentCatalog.urnetwork.id && _setup.value.retainUrnetworkOnInstall) return
     val previous = if (_setup.value.installComponentsResolved) {
       _setup.value.installSelectedComponents
     } else {
@@ -2392,31 +2411,25 @@ private fun clearDownloadedUpdateApk() {
 
     if (_setup.value.installing) return
     launchIO {
-      if (isOnlineModuleDistribution()) {
-        val selected = if (_setup.value.installComponentsResolved) {
+      val selected = if (isOnlineModuleDistribution()) {
+        if (_setup.value.installComponentsResolved) {
           _setup.value.installSelectedComponents.intersect(ComponentSelectionStore.allowedStateIds)
         } else {
           componentSelectionStore.read()?.intersect(ComponentSelectionStore.allowedStateIds)
             ?: inferInstalledModuleComponents()
         }
-        val selectionSaved = componentSelectionMutex.withLock { componentSelectionStore.writeModuleSelection(selected) }
-        if (!selectionSaved) {
-          _setup.update { it.copy(installError = str(R.string.component_selection_save_failed)) }
-          log("ERR", "unable to save component selection before module install")
-          return@launchIO
-        }
       } else {
-        // A bundled/full installation always installs every bundled tool, but keep separately
-        // downloaded components (sing-box-lx/TGWS) in the persistent state so customize.sh can
-        // carry them across the module replacement instead of deleting them with the old bin/.
-        val selectionSaved = componentSelectionMutex.withLock {
-          componentSelectionStore.writeModuleSelection(ComponentSelectionStore.allowedStateIds)
-        }
-        if (!selectionSaved) {
-          _setup.update { it.copy(installError = str(R.string.component_selection_save_failed)) }
-          log("ERR", "unable to prepare full component state before module install")
-          return@launchIO
-        }
+        ComponentSelectionStore.allowedStateIds
+      }
+      val selectionSaved = componentSelectionMutex.withLock {
+        componentSelectionStore.writeModuleSelection(
+          moduleSelectionWithUrnetwork(selected, shouldRetainUrnetworkOnInstall())
+        )
+      }
+      if (!selectionSaved) {
+        _setup.update { it.copy(installError = str(R.string.component_selection_save_failed)) }
+        log("ERR", "unable to save component selection before module install")
+        return@launchIO
       }
 
       val oldVer = runCatching { root.hasOldModuleVersionWebroot() }.getOrDefault(false)

@@ -1054,6 +1054,7 @@ fun InstallModuleScreen(
             OnlineComponentSelectionCard(
               resolved = setup.installComponentsResolved,
               selected = setup.installSelectedComponents,
+              retainUrnetwork = setup.retainUrnetworkOnInstall,
               onToggle = onToggleInstallComponent,
             )
           }
@@ -1260,6 +1261,7 @@ private fun TabletInstallLayout(
             OnlineComponentSelectionCard(
               resolved = setup.installComponentsResolved,
               selected = setup.installSelectedComponents,
+              retainUrnetwork = setup.retainUrnetworkOnInstall,
               onToggle = onToggleInstallComponent,
               dense = true,
             )
@@ -2395,11 +2397,16 @@ private fun KsuApatchZygiskWarningCard() {
 private fun OnlineComponentSelectionCard(
   resolved: Boolean,
   selected: Set<String>,
+  retainUrnetwork: Boolean,
   onToggle: (String, Boolean) -> Unit,
   dense: Boolean = false,
 ) {
   var showDialog by rememberSaveable { mutableStateOf(false) }
-  val all = RootBinaryComponentCatalog.moduleComponents
+  val isRussian = rememberIsRussianAppLanguage()
+  val urnetwork = RootBinaryComponentCatalog.urnetwork
+  val all = RootBinaryComponentCatalog.moduleComponents.filter { spec ->
+    spec != urnetwork || (!isRussian && spec.supportsDevice())
+  }
   // sing-box-lx and tg-ws-proxy are optional too. They have dedicated installers,
   // so they are not in the generic catalog, but they still must be selectable
   // when the module is installed (customize.sh honours their component ids).
@@ -2500,6 +2507,7 @@ private fun OnlineComponentSelectionCard(
               ) {
                 Checkbox(
                   checked = checked,
+                  enabled = componentId != urnetwork.id || !retainUrnetwork,
                   onCheckedChange = { value -> onToggle(componentId, value) },
                 )
                 Text(

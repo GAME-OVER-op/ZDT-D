@@ -100,10 +100,9 @@ fun AppsListScreen(
         .toSet()
     }
   }
-  val isRussian = rememberIsRussianAppLanguage()
-  val all = remember(programs, unavailableProgramIds, isRussian) {
+  val all = remember(programs, unavailableProgramIds) {
     programs.filterNot { p ->
-      (p.id in unavailableProgramIds) || (p.id == "urnetwork" && isRussian && !p.enabled)
+      (p.id in unavailableProgramIds) || (p.id == "urnetwork" && !p.enabled)
     }
   }
   val filtered = remember(all, q) {

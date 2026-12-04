@@ -36,6 +36,17 @@ object AppLanguageSupport {
 
   fun languageTagForMode(mode: String): String? = languageTagsByMode[normalizeLanguageMode(mode)]
 
+  internal fun isRussianAppLanguage(mode: String, configuration: Configuration): Boolean {
+    val languageMode = mode.trim().lowercase(Locale.ROOT)
+    val locale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      configuration.locales.get(0)
+    } else {
+      @Suppress("DEPRECATION")
+      configuration.locale
+    }
+    return languageMode == "ru" || (languageMode == "auto" && locale?.language == "ru")
+  }
+
   fun applyPersistedAppLocale(context: Context) {
     val mode = normalizeLanguageMode(RootConfigManager(context.applicationContext).getAppLanguageMode())
     val tag = languageTagForMode(mode)

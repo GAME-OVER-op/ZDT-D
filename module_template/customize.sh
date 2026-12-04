@@ -238,10 +238,19 @@ if [ ! -d "$ARCH_BINDIR" ]; then
   fail "Architecture binary folder not found: $ARCH_BINDIR"
 fi
 
+# The app writes a whitelist for component selection. Without one, keep the
+# historical full-bundle behaviour. Never source this file.
+zdt_component_selected() {
+  component_id="$1"
+  [ ! -f "$ZDTD_COMPONENTS_FILE" ] && return 0
+  grep -Fqx "$component_id" "$ZDTD_COMPONENTS_FILE" 2>/dev/null
+}
+
 # Preserve separately downloaded components before touching bin/. Some root managers
 # stage updates under modules_update while others can expose the active module path.
 # Snapshotting first makes the behaviour identical in both cases.
-OLD_MODULE_BIN="/data/adb/modules/ZDT-D/bin"
+OLD_MODULE_DIR="/data/adb/modules/ZDT-D"
+OLD_MODULE_BIN="$OLD_MODULE_DIR/bin"
 PRESERVE_DIR="/data/adb/ZDT-D/.component-install-preserve"
 rm -rf "$PRESERVE_DIR" 2>/dev/null || true
 mkdir -p "$PRESERVE_DIR" 2>/dev/null || true
@@ -252,25 +261,23 @@ if [ -f "$ZDTD_COMPONENTS_FILE" ]; then
   if grep -Fqx "tgwsproxy" "$ZDTD_COMPONENTS_FILE" 2>/dev/null && [ -x "$OLD_MODULE_BIN/tg-ws-proxy" ]; then
     cp -pf "$OLD_MODULE_BIN/tg-ws-proxy" "$PRESERVE_DIR/tg-ws-proxy" 2>/dev/null || warn "Unable to snapshot tg-ws-proxy before module update"
   fi
-  if grep -Fqx "urnetwork" "$ZDTD_COMPONENTS_FILE" 2>/dev/null; then
-    [ -x "$OLD_MODULE_BIN/proxy-socks" ] && cp -pf "$OLD_MODULE_BIN/proxy-socks" "$PRESERVE_DIR/proxy-socks" 2>/dev/null
-    [ -x "$OLD_MODULE_BIN/urnetwork-provider" ] && cp -pf "$OLD_MODULE_BIN/urnetwork-provider" "$PRESERVE_DIR/urnetwork-provider" 2>/dev/null
-    true
+fi
+if [ "$ZDT_BIN_ARCH" = "arm64-v8a" ] && zdt_component_selected "urnetwork"; then
+  OLD_URNETWORK_DIR="$OLD_MODULE_DIR/working_folder/urnetwork"
+  if [ -d "$OLD_URNETWORK_DIR" ] && [ ! "$OLD_MODULE_DIR" -ef "$MODDIR" ]; then
+    mkdir -p "$MODDIR/working_folder" && cp -a "$OLD_URNETWORK_DIR" "$MODDIR/working_folder/" || fail "Unable to preserve URnetwork settings and state"
+  fi
+  # Prefer the newly packaged pair. The old pair is a fallback only when the
+  # archive does not contain both binaries, never an override for new files.
+  if [ ! -f "$ARCH_BINDIR/proxy-socks" ] || [ ! -f "$ARCH_BINDIR/urnetwork-provider" ]; then
+    if [ -x "$OLD_MODULE_BIN/proxy-socks" ] && [ -x "$OLD_MODULE_BIN/urnetwork-provider" ]; then
+      cp -pf "$OLD_MODULE_BIN/proxy-socks" "$OLD_MODULE_BIN/urnetwork-provider" "$PRESERVE_DIR/" || fail "Unable to snapshot URnetwork binaries"
+    fi
   fi
 fi
 
 rm -rf "$BINDIR" 2>/dev/null || true
 mkdir -p "$BINDIR" 2>/dev/null || fail "Unable to create folder: $BINDIR"
-
-# Online/component mode uses a persistent whitelist written by the Android app.
-# If the file does not exist we preserve the historical behaviour and install all
-# bundled tools (full APK/manual ZIP/backward compatibility). Never source the file:
-# component IDs are matched as literal, whole lines only.
-zdt_component_selected() {
-  component_id="$1"
-  [ ! -f "$ZDTD_COMPONENTS_FILE" ] && return 0
-  grep -Fqx "$component_id" "$ZDTD_COMPONENTS_FILE" 2>/dev/null
-}
 
 zdt_binary_selected() {
   binary="$1"
@@ -332,9 +339,8 @@ fi
 if zdt_component_selected "tgwsproxy" && [ -f "$PRESERVE_DIR/tg-ws-proxy" ]; then
   cp -pf "$PRESERVE_DIR/tg-ws-proxy" "$BINDIR/tg-ws-proxy" 2>/dev/null || fail "Unable to restore tg-ws-proxy after module update"
 fi
-if zdt_component_selected "urnetwork"; then
-  [ -f "$PRESERVE_DIR/proxy-socks" ] && { cp -pf "$PRESERVE_DIR/proxy-socks" "$BINDIR/proxy-socks" 2>/dev/null || fail "Unable to restore proxy-socks after module update"; }
-  [ -f "$PRESERVE_DIR/urnetwork-provider" ] && { cp -pf "$PRESERVE_DIR/urnetwork-provider" "$BINDIR/urnetwork-provider" 2>/dev/null || fail "Unable to restore urnetwork-provider after module update"; }
+if [ -f "$PRESERVE_DIR/proxy-socks" ] && [ -f "$PRESERVE_DIR/urnetwork-provider" ]; then
+  cp -pf "$PRESERVE_DIR/proxy-socks" "$PRESERVE_DIR/urnetwork-provider" "$BINDIR/" || fail "Unable to restore URnetwork binaries"
 fi
 rm -rf "$PRESERVE_DIR" 2>/dev/null || true
 

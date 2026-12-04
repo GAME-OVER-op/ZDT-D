@@ -23,7 +23,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import android.os.Build
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -33,6 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.android.zdtd.service.AppLanguageSupport
 import com.android.zdtd.service.RootConfigManager
 
 /**
@@ -44,19 +44,8 @@ import com.android.zdtd.service.RootConfigManager
 internal fun rememberIsRussianAppLanguage(): Boolean {
   val context = LocalContext.current
   val configuration = LocalConfiguration.current
-  val languageMode = remember(context) {
-    RootConfigManager(context.applicationContext).getAppLanguageMode().trim().lowercase()
-  }
-  val effectiveLanguage = remember(configuration) {
-    val locale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-      configuration.locales.get(0)
-    } else {
-      @Suppress("DEPRECATION")
-      configuration.locale
-    }
-    locale?.language?.lowercase().orEmpty()
-  }
-  return languageMode == "ru" || (languageMode == "auto" && effectiveLanguage == "ru")
+  val root = remember(context) { RootConfigManager(context.applicationContext) }
+  return AppLanguageSupport.isRussianAppLanguage(root.getAppLanguageMode(), configuration)
 }
 
 /**
@@ -268,4 +257,3 @@ internal fun SettingsSwitchCard(
     },
   )
 }
-

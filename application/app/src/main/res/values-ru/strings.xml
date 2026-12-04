@@ -1297,6 +1297,9 @@ APatch: 10700+</string>
     <string name="urnetwork_share_title">Шаринг (режим провайдера)</string>
     <string name="urnetwork_share_enabled_label">Делиться трафиком</string>
     <string name="urnetwork_provider_addr_label">Адрес провайдера (:порт)</string>
+    <string name="urnetwork_provider_status_enabled">Включить статус провайдера</string>
+    <string name="urnetwork_provider_status_port">Локальный порт статуса</string>
+    <string name="urnetwork_provider_status_hint">Доступен только на этом устройстве при активной раздаче. Для применения перезапустите службы.</string>
     <string name="urnetwork_ports_title">Порты</string>
     <string name="urnetwork_proxy_port_label">Порт proxy-socks</string>
     <string name="urnetwork_t2s_port_label">Порт прозрачного прокси</string>

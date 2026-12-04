@@ -614,6 +614,11 @@ fn collect_defined_urnetwork_ports() -> BTreeSet<u16> {
             used.insert(p);
         }
     }
+    if let Some(port) = crate::programs::urnetwork::protected_status_port()
+        .or_else(|| crate::programs::urnetwork::load_setting().share_enabled.then(|| ports.status_port()).flatten())
+    {
+        used.insert(port);
+    }
     used
 }
 

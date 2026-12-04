@@ -13,6 +13,7 @@ use crate::network::t2s::{apply_t2s_routing, spawn_t2s_proxy, T2sSpawnConfig};
 use crate::platform::android::pkg_uid::{self, Mode as UidMode, Sha256Tracker};
 use crate::settings;
 
+use super::auth;
 use super::model::*;
 use super::process::*;
 use super::settings::*;
@@ -49,6 +50,20 @@ pub fn provider_pids() -> Vec<i32> {
     pids
 }
 
+/// Read the actual listener selected at launch, even after daemon adoption or a settings edit.
+pub(crate) fn protected_status_port() -> Option<u16> {
+    provider_pids().into_iter().find_map(|pid| {
+        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let mut args = cmdline.split(|b| *b == 0);
+        if args.next()? != PROVIDER_BIN.as_bytes() || args.next()? != b"start" {
+            return None;
+        }
+        args.find_map(|arg| {
+            std::str::from_utf8(arg.strip_prefix(b"--port=")?).ok()?.parse::<u16>().ok()
+        }).filter(|port| *port >= 1024)
+    })
+}
+
 pub fn is_running() -> bool {
     !proxy_socks_pids().is_empty()
 }
@@ -67,6 +82,16 @@ pub fn start_if_enabled() -> Result<()> {
 }
 
 pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSettings) -> Result<()> {
+    if !load_enabled() {
+        info!("urnetwork disabled (active.json enabled=false) -> skip");
+        return Ok(());
+    }
+    let Some(jwt) = auth::network_token() else {
+        warn!("urnetwork: no valid authorization -> skip");
+        crate::logging::user_warn("URnetwork: нужен вход в аккаунт");
+        return Ok(());
+    };
+
     ensure_dir(URNETWORK_ROOT)?;
     ensure_dir(Path::new(URNETWORK_ROOT).join("app/uid"))?;
     ensure_dir(Path::new(URNETWORK_ROOT).join("app/out"))?;
@@ -78,18 +103,8 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
     ensure_file_empty(Path::new(APP_OUT_MOBILE))?;
     ensure_file_empty(Path::new(APP_OUT_WIFI))?;
 
-    if !load_enabled() {
-        info!("urnetwork disabled (active.json enabled=false) -> skip");
-        return Ok(());
-    }
-
     let proxy_bin = find_module_binary("proxy-socks")?;
     let setting = load_setting();
-    if setting.jwt.trim().is_empty() {
-        warn!("urnetwork: JWT is not configured (login required) -> skip");
-        crate::logging::user_warn("URnetwork: нужен вход в аккаунт");
-        return Ok(());
-    }
     let ports = load_ports();
     if ports.proxy_port == 0 || ports.t2s_port == 0 || ports.proxy_port == ports.t2s_port {
         anyhow::bail!("urnetwork: invalid ports");
@@ -127,6 +142,13 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
     if needs_t2s {
         check.push(ports.t2s_port);
     }
+    let provider_status_port = if setting.share_enabled { ports.status_port() } else { None };
+    if let Some(port) = provider_status_port {
+        if port == ports.proxy_port || port == ports.t2s_port {
+            anyhow::bail!("urnetwork: provider status port conflicts with another URnetwork port");
+        }
+        check.push(port);
+    }
     for p in check {
         if external_used.contains(&p) {
             anyhow::bail!("port conflict detected: {}", p);
@@ -138,7 +160,7 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
     spawn_proxy_socks(
         &proxy_bin,
         ports.proxy_port,
-        &setting.jwt,
+        &jwt,
         &setting.country,
         &setting.region,
         &setting.city,
@@ -151,9 +173,7 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
             Ok(bin) => {
                 spawn_provider(
                     &bin,
-                    &setting.jwt,
-                    &setting.country,
-                    &setting.provider_addr,
+                    provider_status_port,
                     &log_dir().join("provider.log"),
                 )?;
             }

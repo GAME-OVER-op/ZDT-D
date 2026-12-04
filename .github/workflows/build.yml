@@ -26,7 +26,7 @@ env:
   ANDROID_BUILD_TOOLS_VERSION: "37.0.0"
   GRADLE_VERSION: "9.6.0"
   NATIVE_NDK_VERSION: "30.0.16248370"
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.26.8"
   CARGO_PROFILE: release
   CARGO_BUILD_TARGET: aarch64-linux-android
   BUILD_TYPE: ${{ github.event.inputs.build_type || 'Release' }}
@@ -66,7 +66,6 @@ env:
   LYREBIRD_REF: "main"
   TG_WS_PROXY_REF: "v1.6.4"
   HEV_SOCKS5_TUNNEL_REF: "2.18.0"
-  URNETWORK_PROVIDER_REF: "v2026.3.23-895075980"
 
 permissions:
   contents: write
@@ -5198,7 +5197,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: '${{ env.GO_VERSION }}'
+          go-version: '1.27.4'
           cache: false
 
       - name: Prepare Android SDK paths for cgo
@@ -5269,76 +5268,86 @@ jobs:
             echo "RANLIB=$ANDROID_RANLIB"
           } >> "$GITHUB_ENV"
 
-      - name: Build proxy-socks for Android arm64
+      - name: Build URnetwork binaries for Android arm64
         env:
-          GOTOOLCHAIN: auto
+          GOTOOLCHAIN: local
         run: |
           set -euo pipefail
           WORK="$PWD/out/build/urnetwork-arm64"
           SRC="$WORK/src"
           ARTIFACT_DIR="$PWD/out/artifacts/urnetwork/arm64"
+          ANET_PATCH="$PWD/scripts/ci/urnetwork-anet-android.patch"
           rm -rf "$WORK"
           mkdir -p "$SRC" "$ARTIFACT_DIR"
 
-          echo "=== Clone urnetwork/proxy and dependencies ==="
-          git clone --depth 1 https://github.com/urnetwork/proxy.git "$SRC/proxy"
-          git clone --depth 1 https://github.com/urnetwork/connect.git "$SRC/connect"
-          git clone --depth 1 https://github.com/urnetwork/userwireguard.git "$SRC/userwireguard"
-          git clone --depth 1 https://github.com/urnetwork/gvisor.git "$SRC/gvisor"
-          git clone --depth 1 https://github.com/urnetwork/quic-go.git "$SRC/quic-go"
-          git clone --depth 1 https://github.com/urnetwork/glog.git "$SRC/glog"
-          git clone --depth 1 https://github.com/wlynxg/anet.git "$SRC/anet"
-          PROXY_COMMIT="$(git -C "$SRC/proxy" rev-parse HEAD)"
-          echo "proxy-socks source: https://github.com/urnetwork/proxy commit $PROXY_COMMIT"
+          checkout_source() {
+            local name="$1" repo="$2" commit="$3" exclude="${4:-}"
+            git init -q "$SRC/$name"
+            if [[ -n "$exclude" ]]; then
+              git -C "$SRC/$name" remote add origin "https://github.com/$repo.git"
+              git -C "$SRC/$name" config remote.origin.promisor true
+              git -C "$SRC/$name" config remote.origin.partialclonefilter blob:none
+              git -C "$SRC/$name" fetch --depth 1 --filter=blob:none origin "$commit"
+              git -C "$SRC/$name" sparse-checkout set --no-cone '/*' "!/$exclude/"
+            else
+              git -C "$SRC/$name" fetch --depth 1 "https://github.com/$repo.git" "$commit"
+            fi
+            git -C "$SRC/$name" checkout --detach FETCH_HEAD
+          }
 
-          echo "=== Add anet replace to proxy/go.mod ==="
-          cd "$SRC/proxy"
-          go mod edit -replace "github.com/wlynxg/anet=../anet"
-          go mod tidy
+          # proxy/go.mod expects sibling checkouts. Keep their revisions in sync
+          # (in particular, connect uses the carrier pacing API in this gVisor fork).
+          checkout_source proxy urnetwork/proxy fbed1c7a3c4f23effd349f353019e26654d30c69
+          checkout_source connect urnetwork/connect d8f5e84256d9bf392df780ae12d74a4d7c38a654
+          checkout_source userwireguard urnetwork/userwireguard 342f0aa665469b97e4e3373ff80b167920c015ce
+          checkout_source gvisor urnetwork/gvisor d53a537cf6f4e80b973421df2c54d3574afbcdce
+          checkout_source quic-go urnetwork/quic-go dea870c3e5e6f20e98f0ff2ba38c06d877d1e521
+          checkout_source glog urnetwork/glog e4773a4579a56a710f4a90b68580d2e82263b114
+          checkout_source anet wlynxg/anet 839bc3a920f1b87dd3ce1386e425aa5ef2e69d24 # v0.0.5
+          checkout_source sn urfoundation/sn 4a9a2f897b170618ff7e921c3610f29127824b46
+          checkout_source sdk urnetwork/sdk f356f8503f4903cdaec0f702a0b7783dbf852073
+          # The provider build does not need the server's simulation data.
+          checkout_source server urnetwork/server d2d7231872f721773b1f19db2d0018edbe627bba connect/sim-latency
+          checkout_source warp urnetwork/warp d526a68fe37200a954891b9db81fabdea83dc0ed
+          checkout_source goidenticons urnetwork/goidenticons 31288024c2457a39d37cad58d3749fd8f6df1aa6
 
-          echo "=== Build proxy-socks for android/arm64 (cgo) ==="
-          cd "$SRC/proxy/socks"
+          # Use anet's existing caches as local variables instead of linking private Go symbols.
+          git -C "$SRC/anet" apply "$ANET_PATCH"
+          # The Android SDK stub does not implement the provider's extender role.
+          git -C "$SRC/sdk" apply "$PWD/scripts/ci/urnetwork-sdk-android.patch"
+          # The optional provider status listener must never bind to the network.
+          git -C "$SRC/sn" apply "$PWD/scripts/ci/urnetwork-provider-status.patch"
+
           test -n "${CC:-}" || { echo "::error::CC is not configured for proxy-socks cgo"; exit 1; }
           "$CC" --version | head -1
+          export GOOS=android GOARCH=arm64 CGO_ENABLED=1
 
-          GOOS=android \
-          GOARCH=arm64 \
-          CGO_ENABLED=1 \
+          build_binary() (
+            local source="$1" entrypoint="$2" output="$3"
+            cd "$SRC/$source"
+            go mod edit -replace github.com/wlynxg/anet=../anet
             go build \
               -v \
+              -mod=mod \
               -trimpath \
               -ldflags="-s -w -buildid=" \
-              -o "$ARTIFACT_DIR/proxy-socks" \
-              .
+              -o "$ARTIFACT_DIR/$output" \
+              "$entrypoint"
+          )
 
-          chmod 755 "$ARTIFACT_DIR/proxy-socks"
-          file "$ARTIFACT_DIR/proxy-socks"
-          readelf -h "$ARTIFACT_DIR/proxy-socks" | grep -E 'Class:|Machine:'
-
-      - name: Download provider binary for Android arm64
-        run: |
-          set -euo pipefail
-          ARTIFACT_DIR="out/artifacts/urnetwork/arm64"
-          PROVIDER_VERSION="${URNETWORK_PROVIDER_REF#v}"
-          PROVIDER_TAR="urnetwork-provider-$PROVIDER_VERSION.tar.gz"
-          PROVIDER_URL="https://github.com/urnetwork/connect/releases/download/$URNETWORK_PROVIDER_REF/$PROVIDER_TAR"
-
-          echo "=== Download provider from $PROVIDER_URL ==="
-          curl -sL "$PROVIDER_URL" -o "/tmp/$PROVIDER_TAR"
-          mkdir -p /tmp/provider-extract
-          tar xzf "/tmp/$PROVIDER_TAR" -C /tmp/provider-extract linux/arm64/provider
-          mv /tmp/provider-extract/linux/arm64/provider "$ARTIFACT_DIR/urnetwork-provider"
-          chmod 755 "$ARTIFACT_DIR/urnetwork-provider"
-          file "$ARTIFACT_DIR/urnetwork-provider"
-          readelf -h "$ARTIFACT_DIR/urnetwork-provider" | grep -E 'Class:|Machine:'
+          build_binary proxy ./socks proxy-socks
+          build_binary sn ./cli/miner urnetwork-provider
 
       - name: Verify urnetwork artifacts
         run: |
           set -euo pipefail
           ARTIFACT_DIR="out/artifacts/urnetwork/arm64"
-          test -s "$ARTIFACT_DIR/proxy-socks" || { echo "::error::proxy-socks binary missing"; exit 1; }
-          test -s "$ARTIFACT_DIR/urnetwork-provider" || { echo "::error::urnetwork-provider binary missing"; exit 1; }
-          ls -lh "$ARTIFACT_DIR"
+          for name in proxy-socks urnetwork-provider; do
+            bin="$ARTIFACT_DIR/$name"
+            test -s "$bin" && test -x "$bin" || { echo "::error::$name binary missing or not executable"; exit 1; }
+            LC_ALL=C readelf -hW "$bin" | grep -E 'Machine:[[:space:]]+AArch64$'
+            LC_ALL=C readelf -lW "$bin" | grep -F 'Requesting program interpreter: /system/bin/linker64'
+          done
 
       - name: Upload urnetwork binaries
         uses: actions/upload-artifact@v7
@@ -7167,6 +7176,8 @@ jobs:
           SERVICE_NONROOT_UPLOAD_MODE="$UPLOAD_MODE"
           SERVICE_NONROOT_UPLOAD_ATTEMPTS="$UPLOAD_ATTEMPTS"
 
+          TGWS_PLUGIN_APK="out/technical/tgws-plugin/zdt-d-tgws-plugin.apk"
+          TGWS_PLUGIN_MANIFEST="out/technical/tgws-plugin/tgws-plugin.json"
           if [[ "${TGWS_PLUGIN_BUILD_RESULT:-skipped}" != "success" ]]; then
             echo "::warning::TGWS plugin APK was not rebuilt: job result=${TGWS_PLUGIN_BUILD_RESULT:-unknown}. Existing Technical_Assets plugin assets are left untouched."
           elif [[ ! -s "$TGWS_PLUGIN_APK" || ! -s "$TGWS_PLUGIN_MANIFEST" ]]; then
@@ -7411,8 +7422,6 @@ jobs:
             echo "Online module asset: \`${MODULE_TECHNICAL_NAME}\`"
             echo "Online module upload mode: \`${MODULE_UPLOAD_MODE}\`"
             echo "Online module upload attempts: \`${MODULE_UPLOAD_ATTEMPTS}\`"
-            echo "sing-box-lx Technical Asset upload mode: \`${SING_BOX_LX_UPLOAD_MODE}\`"
-            echo "sing-box-lx Technical Asset upload attempts: \`${SING_BOX_LX_UPLOAD_ATTEMPTS}\`"
             echo "Service changelog baseline: \`${LATEST_STABLE_TAG:-none}\`"
             echo "Service compare: ${SERVICE_COMPARE_URL}"
             echo "GitHub Models AI summary: \`attempted\`"

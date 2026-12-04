@@ -140,6 +140,9 @@ pub fn collect_protected_port_sets() -> Result<(BTreeSet<u16>, BTreeSet<u16>)> {
     collect_mihomo_ports(&mut local)?;
     collect_mieru_ports(&mut local)?;
     collect_tgwsproxy_ports(&mut local)?;
+    if let Some(port) = crate::programs::urnetwork::protected_status_port() {
+        local.insert(port);
+    }
     drop_reserved_system_ports("local", &mut local);
     drop_reserved_system_ports("global", &mut global);
     local.insert(API_PORT);

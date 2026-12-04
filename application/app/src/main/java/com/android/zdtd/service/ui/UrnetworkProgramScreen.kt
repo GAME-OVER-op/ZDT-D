@@ -27,7 +27,6 @@ import com.android.zdtd.service.R
 import com.android.zdtd.service.T2sPanelActivity
 import com.android.zdtd.service.ZdtdActions
 import com.android.zdtd.service.api.ApiModels
-import com.android.zdtd.service.vps.UrnetworkAuthRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -36,15 +35,15 @@ import org.json.JSONObject
 
 private data class UrnetworkState(
   val enabled: Boolean = false,
-  val jwt: String = "",
+  val authorized: Boolean = false,
   val country: String = "",
   val region: String = "",
   val city: String = "",
   val providerId: String = "",
   val shareEnabled: Boolean = false,
-  val providerAddr: String = "",
   val proxyPort: Int = 19090,
   val providerPort: Int = 19091,
+  val providerStatusEnabled: Boolean = false,
   val t2sPort: Int = 19092,
   val ifaceMobile: String = "auto",
   val ifaceWifi: String = "auto",
@@ -78,15 +77,15 @@ fun UrnetworkSection(
         val p = pObj ?: JSONObject()
         state = UrnetworkState(
           enabled = enabled,
-          jwt = s.optString("jwt", ""),
+          authorized = s.optBoolean("authorized", false),
           country = s.optString("country", ""),
           region = s.optString("region", ""),
           city = s.optString("city", ""),
           providerId = s.optString("provider_id", ""),
           shareEnabled = s.optBoolean("share_enabled", false),
-          providerAddr = s.optString("provider_addr", ""),
           proxyPort = p.optInt("proxy_port", 19090),
           providerPort = p.optInt("provider_port", 19091),
+          providerStatusEnabled = p.optBoolean("provider_status_enabled", false),
           t2sPort = p.optInt("t2s_port", 19092),
           ifaceMobile = p.optString("iface_mobile", "auto"),
           ifaceWifi = p.optString("iface_wifi", "auto"),
@@ -111,13 +110,13 @@ fun UrnetworkSection(
       title = stringResource(R.string.enabled_card_program_title),
       checked = enabled,
       onCheckedChange = { next ->
-        if (state.jwt.trim().isEmpty()) {
-          showSnack(context.getString(R.string.urnetwork_login_required))
-          return@EnabledCard
-        }
         actions.setProgramEnabled("urnetwork", next) { ok ->
-          if (ok) enabled = next
-          else showSnack(context.getString(R.string.toggle_failed))
+          if (ok) {
+            enabled = next
+            if (next && !state.authorized) showSnack(context.getString(R.string.urnetwork_login_required))
+          } else {
+            showSnack(context.getString(R.string.toggle_failed))
+          }
         }
       },
     )
@@ -162,10 +161,8 @@ private fun UrnetworkLoginTab(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val authRepo = remember { UrnetworkAuthRepository() }
-
-  var emailText by rememberSaveable { mutableStateOf("") }
-  var codeText by rememberSaveable { mutableStateOf("") }
+  var emailText by remember { mutableStateOf("") }
+  var codeText by remember { mutableStateOf("") }
   var sendingCode by remember { mutableStateOf(false) }
   var verifyingCode by remember { mutableStateOf(false) }
   var codeSent by remember { mutableStateOf(false) }
@@ -195,7 +192,7 @@ private fun UrnetworkLoginTab(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
-      if (state.jwt.trim().isNotEmpty()) {
+      if (state.authorized) {
         Surface(
           shape = RoundedCornerShape(8.dp),
           color = MaterialTheme.colorScheme.primaryContainer,
@@ -235,14 +232,14 @@ private fun UrnetworkLoginTab(
         Button(
           onClick = {
             sendingCode = true
-            scope.launch {
-              val result = authRepo.sendCode(emailText)
+            val payload = JSONObject().put("email", emailText.trim())
+            actions.postJsonData("/api/programs/urnetwork/auth/send-code", payload) { ok ->
               sendingCode = false
-              if (result.isSuccess) {
+              if (ok) {
                 codeSent = true
                 showSnack(context.getString(R.string.urnetwork_code_sent))
               } else {
-                showSnack(result.exceptionOrNull()?.message ?: context.getString(R.string.urnetwork_send_code_failed))
+                showSnack(context.getString(R.string.urnetwork_send_code_failed))
               }
             }
           },
@@ -273,31 +270,17 @@ private fun UrnetworkLoginTab(
           Button(
             onClick = {
               verifyingCode = true
-              scope.launch {
-                val result = authRepo.verifyCode(emailText, codeText)
+              val payload = JSONObject().put("email", emailText.trim()).put("code", codeText.trim())
+              actions.postJsonData("/api/programs/urnetwork/auth/verify-code", payload) { ok ->
                 verifyingCode = false
-                if (result.isSuccess) {
-                  val jwt = result.getOrNull().orEmpty()
-                  val payload = JSONObject()
-                    .put("jwt", jwt)
-                    .put("country", state.country)
-                    .put("region", state.region)
-                    .put("city", state.city)
-                    .put("provider_id", state.providerId)
-                    .put("share_enabled", state.shareEnabled)
-                    .put("provider_addr", state.providerAddr)
-                  actions.saveJsonData("/api/programs/urnetwork/setting", payload) { ok ->
-                    if (ok) {
-                      onStateUpdated(state.copy(jwt = jwt))
-                      showSnack(context.getString(R.string.urnetwork_login_success))
-                      codeSent = false
-                      codeText = ""
-                    } else {
-                      showSnack(context.getString(R.string.save_failed))
-                    }
-                  }
+                if (ok) {
+                  onStateUpdated(state.copy(authorized = true))
+                  emailText = ""
+                  codeText = ""
+                  codeSent = false
+                  showSnack(context.getString(R.string.urnetwork_login_success))
                 } else {
-                  showSnack(result.exceptionOrNull()?.message ?: context.getString(R.string.urnetwork_verify_failed))
+                  showSnack(context.getString(R.string.urnetwork_verify_failed))
                 }
               }
             },
@@ -335,9 +318,10 @@ private fun UrnetworkSettingsTab(
   var cityText by rememberSaveable(state.city) { mutableStateOf(state.city) }
   var providerIdText by rememberSaveable(state.providerId) { mutableStateOf(state.providerId) }
   var shareEnabled by rememberSaveable(state.shareEnabled) { mutableStateOf(state.shareEnabled) }
-  var providerAddrText by rememberSaveable(state.providerAddr) { mutableStateOf(state.providerAddr) }
 
   var proxyPortText by rememberSaveable(state.proxyPort) { mutableStateOf(state.proxyPort.toString()) }
+  var providerPortText by rememberSaveable(state.providerPort) { mutableStateOf(state.providerPort.toString()) }
+  var providerStatusEnabled by rememberSaveable(state.providerStatusEnabled) { mutableStateOf(state.providerStatusEnabled) }
   var t2sPortText by rememberSaveable(state.t2sPort) { mutableStateOf(state.t2sPort.toString()) }
   var ifaceMobileText by rememberSaveable(state.ifaceMobile) { mutableStateOf(state.ifaceMobile) }
   var ifaceWifiText by rememberSaveable(state.ifaceWifi) { mutableStateOf(state.ifaceWifi) }
@@ -348,13 +332,11 @@ private fun UrnetworkSettingsTab(
 
   fun saveSetting() {
     val payload = JSONObject()
-      .put("jwt", state.jwt)
       .put("country", countryText.trim())
       .put("region", regionText.trim())
       .put("city", cityText.trim())
       .put("provider_id", providerIdText.trim())
       .put("share_enabled", shareEnabled)
-      .put("provider_addr", providerAddrText.trim())
     actions.saveJsonData("/api/programs/urnetwork/setting", payload) { ok ->
       if (ok) {
         onStateUpdated(
@@ -364,7 +346,6 @@ private fun UrnetworkSettingsTab(
             city = cityText.trim(),
             providerId = providerIdText.trim(),
             shareEnabled = shareEnabled,
-            providerAddr = providerAddrText.trim(),
           )
         )
         showSnack(context.getString(R.string.saved))
@@ -377,13 +358,17 @@ private fun UrnetworkSettingsTab(
   fun savePorts() {
     val parsedProxy = proxyPortText.trim().toIntOrNull()
     val parsedT2s = t2sPortText.trim().toIntOrNull()
-    if (parsedProxy == null || parsedProxy !in 1..65535 || parsedT2s == null || parsedT2s !in 1..65535) {
+    val parsedStatus = if (providerStatusEnabled) providerPortText.trim().toIntOrNull() else state.providerPort
+    if (parsedProxy == null || parsedProxy !in 1..65535 || parsedT2s == null || parsedT2s !in 1..65535 ||
+      parsedStatus == null || (providerStatusEnabled && (parsedStatus !in 1024..65535 || parsedStatus == parsedProxy || parsedStatus == parsedT2s))
+    ) {
       showSnack(context.getString(R.string.invalid_port))
       return
     }
     val payload = JSONObject()
       .put("proxy_port", parsedProxy)
-      .put("provider_port", state.providerPort)
+      .put("provider_port", parsedStatus)
+      .put("provider_status_enabled", providerStatusEnabled)
       .put("t2s_port", parsedT2s)
       .put("iface_mobile", ifaceMobileText.trim())
       .put("iface_wifi", ifaceWifiText.trim())
@@ -392,6 +377,8 @@ private fun UrnetworkSettingsTab(
         onStateUpdated(
           state.copy(
             proxyPort = parsedProxy,
+            providerPort = parsedStatus,
+            providerStatusEnabled = providerStatusEnabled,
             t2sPort = parsedT2s,
             ifaceMobile = ifaceMobileText.trim(),
             ifaceWifi = ifaceWifiText.trim(),
@@ -452,7 +439,7 @@ private fun UrnetworkSettingsTab(
           onClick = { saveSetting() },
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text(stringResource(R.string.save))
+          Text(stringResource(R.string.common_save))
         }
       }
     }
@@ -480,21 +467,11 @@ private fun UrnetworkSettingsTab(
           Text(stringResource(R.string.urnetwork_share_enabled_label))
           Switch(checked = shareEnabled, onCheckedChange = { shareEnabled = it })
         }
-        if (shareEnabled) {
-          OutlinedTextField(
-            value = providerAddrText,
-            onValueChange = { providerAddrText = it },
-            label = { Text(stringResource(R.string.urnetwork_provider_addr_label)) },
-            placeholder = { Text(":19091") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
-        }
         Button(
           onClick = { saveSetting() },
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text(stringResource(R.string.save))
+          Text(stringResource(R.string.common_save))
         }
       }
     }
@@ -530,6 +507,25 @@ private fun UrnetworkSettingsTab(
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           modifier = Modifier.fillMaxWidth(),
         )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(stringResource(R.string.urnetwork_provider_status_enabled))
+          Switch(checked = providerStatusEnabled, onCheckedChange = { providerStatusEnabled = it })
+        }
+        if (providerStatusEnabled) {
+          OutlinedTextField(
+            value = providerPortText,
+            onValueChange = { providerPortText = it },
+            label = { Text(stringResource(R.string.urnetwork_provider_status_port)) },
+            supportingText = { Text(stringResource(R.string.urnetwork_provider_status_hint)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
         OutlinedTextField(
           value = ifaceMobileText,
           onValueChange = { ifaceMobileText = it },
@@ -550,7 +546,7 @@ private fun UrnetworkSettingsTab(
           onClick = { savePorts() },
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text(stringResource(R.string.save))
+          Text(stringResource(R.string.common_save))
         }
       }
     }

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::net::TcpStream;
@@ -13,7 +14,14 @@ use super::super::super::support::fs::{
 };
 use super::super::super::support::model::EnabledActive;
 
-use crate::programs::urnetwork::{load_setting, save_setting, load_ports, save_ports, UrnetworkSetting, PortJson};
+use crate::programs::urnetwork::{auth, load_setting, save_setting, load_ports, save_ports, UrnetworkSetting, PortJson};
+
+#[derive(Deserialize)]
+struct AuthRequest {
+    email: String,
+    #[serde(default)]
+    code: String,
+}
 
 pub(in crate::api) fn handle(
     stream: TcpStream,
@@ -51,12 +59,28 @@ pub(in crate::api) fn handle(
             }
         }
 
+        ("POST", ["api", "programs", "urnetwork", "auth", action @ ("send-code" | "verify-code")]) => {
+            let res = (|| -> Result<()> {
+                let req: AuthRequest = serde_json::from_slice(body)
+                    .map_err(|_| anyhow::anyhow!("invalid URnetwork authentication request"))?;
+                if *action == "send-code" {
+                    auth::send_code(&req.email)
+                } else {
+                    auth::verify_code(&req.email, &req.code)
+                }
+            })();
+            match res {
+                Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
         // --- urnetwork setting.json
         ("GET", ["api", "programs", "urnetwork", "setting"]) => {
             let setting = load_setting();
             write_json(stream, 200, json!({
                 "ok": true,
-                "jwt": setting.jwt,
+                "authorized": auth::is_authorized(),
                 "country": setting.country,
                 "region": setting.region,
                 "city": setting.city,
@@ -85,6 +109,7 @@ pub(in crate::api) fn handle(
                 "ok": true,
                 "proxy_port": ports.proxy_port,
                 "provider_port": ports.provider_port,
+                "provider_status_enabled": ports.provider_status_enabled,
                 "t2s_port": ports.t2s_port,
                 "iface_mobile": ports.iface_mobile,
                 "iface_wifi": ports.iface_wifi,
@@ -94,6 +119,11 @@ pub(in crate::api) fn handle(
             let res = (|| -> Result<()> {
                 let req: PortJson = serde_json::from_slice(body)
                     .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                if req.provider_status_enabled && (req.status_port().is_none()
+                    || req.provider_port == req.proxy_port || req.provider_port == req.t2s_port)
+                {
+                    anyhow::bail!("invalid or conflicting URnetwork provider status port");
+                }
                 save_ports(&req)?;
                 Ok(())
             })();

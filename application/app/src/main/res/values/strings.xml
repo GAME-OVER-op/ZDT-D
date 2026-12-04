@@ -1299,6 +1299,9 @@ Protection does not work in hotspot mode. If hotspot is enabled and sing-box is 
     <string name="urnetwork_share_title">Share (provider mode)</string>
     <string name="urnetwork_share_enabled_label">Share bandwidth</string>
     <string name="urnetwork_provider_addr_label">Provider address (:port)</string>
+    <string name="urnetwork_provider_status_enabled">Enable provider status</string>
+    <string name="urnetwork_provider_status_port">Local status port</string>
+    <string name="urnetwork_provider_status_hint">Only available on this device while sharing is active. Restart services to apply.</string>
     <string name="urnetwork_ports_title">Ports</string>
     <string name="urnetwork_proxy_port_label">Proxy-socks port</string>
     <string name="urnetwork_t2s_port_label">Transparent proxy port</string>

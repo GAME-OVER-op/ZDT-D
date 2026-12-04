@@ -1,0 +1,13 @@
+diff --git a/interface_android.go b/interface_android.go
+--- a/interface_android.go
++++ b/interface_android.go
+@@ -162,9 +162,7 @@ type ipv6ZoneCache struct {
+ }
+
+-//go:linkname zoneCache net.zoneCache
+ var zoneCache ipv6ZoneCache
+
+-//go:linkname zoneCacheX golang.org/x/net/internal/socket.zoneCache
+ var zoneCacheX ipv6ZoneCache
+
+ // update refreshes the network interface information if the cache was last

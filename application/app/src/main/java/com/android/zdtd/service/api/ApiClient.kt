@@ -12,6 +12,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.ConnectException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -36,6 +37,13 @@ class ApiClient(
     .connectTimeout(30, TimeUnit.SECONDS)
     .readTimeout(15, TimeUnit.MINUTES)
     .writeTimeout(15, TimeUnit.MINUTES)
+    .build()
+
+  private val urnetworkAuthHttp = http.newBuilder()
+    .callTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(14, TimeUnit.SECONDS)
+    .retryOnConnectionFailure(false)
+    .followRedirects(false)
     .build()
 
   private val jsonMedia = "application/json".toMediaType()
@@ -624,16 +632,23 @@ private fun isOkJsonOrSuccess(text: String): Boolean {
   ): JSONObject? {
     // 1) Try normal HTTP.
     val baseUrl = requestedBaseUrl.trimEnd('/').ifEmpty { "h" + "ttp://127.0.0.1:1006" }
+    val urnetworkAuth = method == "POST" && path.startsWith("/api/programs/urnetwork/auth/")
+    if (urnetworkAuth && !isLocalBaseUrl(baseUrl) && !baseUrl.startsWith("https://", ignoreCase = true)) {
+      throw IOException("URnetwork sign-in requires a local or HTTPS daemon connection")
+    }
     try {
       val url = baseUrl + path
       val req = buildRequest(method, url, body, (token ?: tokenProvider()).trim())
-      http.newCall(req).execute().use { resp ->
+      val client = if (urnetworkAuth) urnetworkAuthHttp else http
+      client.newCall(req).execute().use { resp ->
         val text = resp.body?.string().orEmpty()
         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${text.take(120)}")
         return parseJsonOrThrow(text)
       }
     } catch (e: Throwable) {
       if (!isLocalBaseUrl(baseUrl)) throw e
+      // Retrying after a read timeout could send a second code or re-submit a consumed code.
+      if (urnetworkAuth && e !is ConnectException) throw e
       // 2) Root-proxy fallback.
       val raw = when (method.uppercase()) {
         "GET", "HEAD" -> rootManager.proxyGet(path)
@@ -684,10 +699,9 @@ private fun isOkJsonOrSuccess(text: String): Boolean {
   }
 
   private fun isLocalBaseUrl(baseUrl: String): Boolean {
-    val value = baseUrl.trim().lowercase()
-    return value.startsWith("http://127.0.0.1") ||
-      value.startsWith("http://localhost") ||
-      value.startsWith("http://[::1]")
+    val url = runCatching { java.net.URI(baseUrl) }.getOrNull() ?: return false
+    return url.scheme.equals("http", ignoreCase = true) &&
+      url.host?.lowercase() in setOf("127.0.0.1", "localhost", "[::1]")
   }
 
   private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")

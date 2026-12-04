@@ -610,12 +610,15 @@ fn enabled_runtime_processes_look_complete() -> bool {
         }
     }
 
-    if urnetwork_enabled() {
+    if urnetwork_enabled() && urnetwork::auth::is_authorized() {
         expected_any = true;
         if !urnetwork::is_running() {
             log::info!("runtime adoption: urnetwork is enabled but process count is 0");
             return false;
         }
+    } else if urnetwork::is_installed() && urnetwork::is_running() {
+        log::info!("runtime adoption: refusing to adopt URnetwork without enabled authorization");
+        return false;
     }
 
     if tgwsproxy_enabled() {
@@ -713,7 +716,7 @@ fn runtime_uses_iptables_paths() -> bool {
         || profile_program_has_routed_app_outputs(ProgramId::SingBoxLx)
         || profile_program_has_routed_app_outputs(ProgramId::Hysteria2)
         || (tor_enabled() && tor_has_routed_app_outputs())
-        || (urnetwork_enabled() && urnetwork_has_routed_app_outputs());
+        || (urnetwork_enabled() && urnetwork::auth::is_authorized() && urnetwork_has_routed_app_outputs());
 
     match stats::collect_status() {
         Ok(r) => {

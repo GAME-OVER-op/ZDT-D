@@ -726,6 +726,7 @@ fun proxyUploadMultipart(path: String, filename: String, bytes: ByteArray): JSON
 
         val timeoutSecs = when {
             method.uppercase() == "GET" -> 3
+            path.startsWith("/api/programs/urnetwork/auth/") -> 15
             path.endsWith("/apply") -> 15
             else -> 6
         }

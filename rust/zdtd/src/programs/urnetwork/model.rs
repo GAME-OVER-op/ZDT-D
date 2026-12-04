@@ -47,9 +47,11 @@ pub struct PortJson {
     /// Local SOCKS5 port where proxy-socks listens.
     #[serde(default = "default_proxy_port")]
     pub proxy_port: u16,
-    /// Reserved for the provider (kept in port.json so conflict checks see it).
+    /// Local HTTP status port of the provider when explicitly enabled.
     #[serde(default = "default_provider_port")]
     pub provider_port: u16,
+    #[serde(default)]
+    pub provider_status_enabled: bool,
     /// Port where t2s listens (transparent redirect for selected apps).
     #[serde(default = "default_t2s_port")]
     pub t2s_port: u16,
@@ -64,6 +66,7 @@ impl Default for PortJson {
         Self {
             proxy_port: default_proxy_port(),
             provider_port: default_provider_port(),
+            provider_status_enabled: false,
             t2s_port: default_t2s_port(),
             iface_mobile: default_iface(),
             iface_wifi: default_iface(),
@@ -71,11 +74,14 @@ impl Default for PortJson {
     }
 }
 
+impl PortJson {
+    pub(crate) fn status_port(&self) -> Option<u16> {
+        self.provider_status_enabled.then_some(self.provider_port).filter(|p| *p >= 1024)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UrnetworkSetting {
-    /// Network JWT obtained after the account login in the app.
-    #[serde(default)]
-    pub jwt: String,
     #[serde(default)]
     pub country: String,
     #[serde(default)]
@@ -87,7 +93,7 @@ pub struct UrnetworkSetting {
     /// Run the official provider binary too (share bandwidth).
     #[serde(default)]
     pub share_enabled: bool,
-    /// Optional extra address argument for the provider binary.
+    /// Legacy configuration key; the provider status listener is local only.
     #[serde(default)]
     pub provider_addr: String,
 }

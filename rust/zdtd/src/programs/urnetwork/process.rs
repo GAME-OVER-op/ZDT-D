@@ -5,7 +5,7 @@ use std::process::Command;
 
 use crate::common::process::{LogMode, spawn_detached_logged};
 
-use super::model::*;
+use super::auth::state_dir;
 
 pub(super) fn spawn_proxy_socks(
     bin: &Path,
@@ -18,7 +18,7 @@ pub(super) fn spawn_proxy_socks(
     log_path: &Path,
 ) -> Result<u32> {
     let mut cmd = Command::new(bin);
-    cmd.arg("--jwt").arg(jwt);
+    cmd.env("JWT", jwt);
     cmd.arg("--addr").arg(format!("127.0.0.1:{}", port));
     if !country.trim().is_empty() {
         cmd.arg("--country").arg(country.trim());
@@ -51,18 +51,19 @@ pub(super) fn spawn_proxy_socks(
 
 pub(super) fn spawn_provider(
     bin: &Path,
-    jwt: &str,
-    country: &str,
-    provider_addr: &str,
+    status_port: Option<u16>,
     log_path: &Path,
 ) -> Result<u32> {
+    let state = state_dir();
     let mut cmd = Command::new(bin);
-    cmd.arg("--jwt").arg(jwt);
-    if !provider_addr.trim().is_empty() {
-        cmd.arg("--addr").arg(provider_addr.trim());
-    }
-    if !country.trim().is_empty() {
-        cmd.arg("--country").arg(country.trim());
+    cmd.env("HOME", &state)
+        .env("URNETWORK_STATE_DIR", &state)
+        .current_dir(&state)
+        .arg("start")
+        .arg("--max-memory=512mib")
+        .arg("--allow-client-registration");
+    if let Some(port) = status_port {
+        cmd.arg(format!("--port={port}"));
     }
 
     let child = spawn_detached_logged(

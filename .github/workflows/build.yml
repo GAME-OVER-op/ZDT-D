@@ -26,7 +26,7 @@ env:
   ANDROID_BUILD_TOOLS_VERSION: "37.0.0"
   GRADLE_VERSION: "9.6.0"
   NATIVE_NDK_VERSION: "30.0.16248370"
-  GO_VERSION: "1.26.8"
+  GO_VERSION: "1.27.4"
   CARGO_PROFILE: release
   CARGO_BUILD_TARGET: aarch64-linux-android
   BUILD_TYPE: ${{ github.event.inputs.build_type || 'Release' }}
@@ -5287,8 +5287,14 @@ jobs:
           git clone --depth 1 https://github.com/urnetwork/gvisor.git "$SRC/gvisor"
           git clone --depth 1 https://github.com/urnetwork/quic-go.git "$SRC/quic-go"
           git clone --depth 1 https://github.com/urnetwork/glog.git "$SRC/glog"
+          git clone --depth 1 https://github.com/wlynxg/anet.git "$SRC/anet"
           PROXY_COMMIT="$(git -C "$SRC/proxy" rev-parse HEAD)"
           echo "proxy-socks source: https://github.com/urnetwork/proxy commit $PROXY_COMMIT"
+
+          echo "=== Add anet replace to proxy/go.mod ==="
+          cd "$SRC/proxy"
+          go mod edit -replace "github.com/wlynxg/anet=../anet"
+          go mod tidy
 
           echo "=== Build proxy-socks for android/arm64 (cgo) ==="
           cd "$SRC/proxy/socks"

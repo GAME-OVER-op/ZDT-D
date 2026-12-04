@@ -311,7 +311,7 @@ pub fn start_full() -> Result<()> {
 
     // URnetwork (local proxy-socks + optional provider, routed via t2s)
     start_best_effort(ProgramId::Urnetwork.canonical(), || {
-        urnetwork::start_if_enabled(runtime_plan.api_settings())
+        urnetwork::start_if_enabled()
     });
 
     crate::features::captive_portal::sync_from_settings_best_effort();

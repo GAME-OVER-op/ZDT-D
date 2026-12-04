@@ -5286,6 +5286,10 @@ jobs:
           PROXY_COMMIT="$(git rev-parse HEAD)"
           echo "proxy-socks source: https://github.com/urnetwork/proxy commit $PROXY_COMMIT"
 
+          echo "=== Remove relative path replacements from go.mod ==="
+          go mod edit -dropreplace=github.com/urnetwork/userwireguard -dropreplace=github.com/urnetwork/connect
+          go mod tidy
+
           echo "=== Build proxy-socks for android/arm64 (cgo) ==="
           test -n "${CC:-}" || { echo "::error::CC is not configured for proxy-socks cgo"; exit 1; }
           "$CC" --version | head -1

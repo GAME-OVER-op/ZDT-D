@@ -27,6 +27,8 @@ COMPONENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "mihomo": ("mihomo.zip", ("mihomo",)),
     "mieru": ("mieru.zip", ("mieru",)),
     "tor": ("tor.zip", ("torproxy", "lyrebird")),
+    "sing-box-lx": ("sing_box_lx.zip", ("sing-box-lx",)),
+    "tgwsproxy": ("tgwsproxy.zip", ("tg-ws-proxy",)),
     "urnetwork": ("urnetwork.zip", ("proxy-socks", "urnetwork-provider")),
 }
 

@@ -5113,7 +5113,7 @@ jobs:
           for component_asset in \
             nfqws.zip nfqws2.zip byedpi.zip dpitunnel.zip opera_proxy.zip \
             sing_box.zip hysteria2.zip wireproxy.zip openvpn.zip amneziawg.zip \
-            mihomo.zip mieru.zip tor.zip urnetwork.zip; do
+            mihomo.zip mieru.zip tor.zip sing_box_lx.zip tgwsproxy.zip urnetwork.zip; do
             require_file "out/technical/module-components/$component_asset"
             unzip -t "out/technical/module-components/$component_asset" >/dev/null
           done
@@ -7130,7 +7130,7 @@ jobs:
           MODULE_UPLOAD_ATTEMPTS="$UPLOAD_ATTEMPTS"
 
           MODULE_COMPONENT_DIR="out/technical/module-components"
-          MODULE_COMPONENT_ASSETS="nfqws.zip nfqws2.zip byedpi.zip dpitunnel.zip opera_proxy.zip sing_box.zip hysteria2.zip wireproxy.zip openvpn.zip amneziawg.zip mihomo.zip mieru.zip tor.zip urnetwork.zip"
+          MODULE_COMPONENT_ASSETS="nfqws.zip nfqws2.zip byedpi.zip dpitunnel.zip opera_proxy.zip sing_box.zip hysteria2.zip wireproxy.zip openvpn.zip amneziawg.zip mihomo.zip mieru.zip tor.zip sing_box_lx.zip tgwsproxy.zip urnetwork.zip"
           for component_asset in $MODULE_COMPONENT_ASSETS; do
             component_path="$MODULE_COMPONENT_DIR/$component_asset"
             test -s "$component_path" || { echo "::error::Module component technical asset is missing: $component_path"; exit 1; }

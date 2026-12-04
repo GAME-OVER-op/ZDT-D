@@ -2374,98 +2374,6 @@ jobs:
           retention-days: 1
 
 
-  package_singbox_lx_asset:
-    name: package sing_box_lx.zip
-    runs-on: ubuntu-latest
-    needs:
-      - build_singbox_lx_optional
-    if: needs.build_singbox_lx_optional.result == 'success'
-
-    steps:
-      - name: Download sing-box-lx arm64
-        uses: actions/download-artifact@v8
-        with:
-          name: sing-box-lx-arm64
-          path: out/sing-box-lx/arm64-v8a
-
-      - name: Download sing-box-lx arm32
-        uses: actions/download-artifact@v8
-        with:
-          name: sing-box-lx-arm32
-          path: out/sing-box-lx/armeabi-v7a
-
-      - name: Build sing_box_lx.zip
-        run: |
-          set -euo pipefail
-          ROOT="out/technical/sing_box_lx"
-          mkdir -p "$ROOT/arm64-v8a" "$ROOT/armeabi-v7a"
-          cp -f out/sing-box-lx/arm64-v8a/sing-box-lx "$ROOT/arm64-v8a/sing-box-lx"
-          cp -f out/sing-box-lx/armeabi-v7a/sing-box-lx "$ROOT/armeabi-v7a/sing-box-lx"
-          chmod 755 "$ROOT/arm64-v8a/sing-box-lx" "$ROOT/armeabi-v7a/sing-box-lx"
-
-          ARM64_COMMIT="$(tr -d '[:space:]' < out/sing-box-lx/arm64-v8a/sing-box-lx.commit)"
-          ARM32_COMMIT="$(tr -d '[:space:]' < out/sing-box-lx/armeabi-v7a/sing-box-lx.commit)"
-          [[ -n "$ARM64_COMMIT" && "$ARM64_COMMIT" == "$ARM32_COMMIT" ]] || {
-            echo "::error::sing-box-lx ABI builds came from different commits"
-            exit 1
-          }
-          LX_VERSION="${SING_BOX_LX_REF#v}"
-          BUILD_TAGS="$(sed -n 's/^tags=//p' out/sing-box-lx/arm64-v8a/sing-box-lx.version | head -1)"
-          [[ -n "$BUILD_TAGS" ]] || { echo "::error::sing-box-lx build tags metadata missing"; exit 1; }
-          grep -Fx "tags=$BUILD_TAGS" out/sing-box-lx/armeabi-v7a/sing-box-lx.version >/dev/null || {
-            echo "::error::sing-box-lx ABI build tags differ"
-            exit 1
-          }
-
-          ARM64_SHA="$(sha256sum "$ROOT/arm64-v8a/sing-box-lx" | cut -d ' ' -f1)"
-          ARM32_SHA="$(sha256sum "$ROOT/armeabi-v7a/sing-box-lx" | cut -d ' ' -f1)"
-          ARM64_SIZE="$(stat -c%s "$ROOT/arm64-v8a/sing-box-lx")"
-          ARM32_SIZE="$(stat -c%s "$ROOT/armeabi-v7a/sing-box-lx")"
-          cat > "$ROOT/manifest.json" <<EOF_MANIFEST
-          {
-            "name": "sing-box-lx",
-            "version": "$LX_VERSION",
-            "source": "https://github.com/Leadaxe/sing-box-lx",
-            "ref": "$SING_BOX_LX_REF",
-            "commit": "$ARM64_COMMIT",
-            "license": "GPL-3.0",
-            "build_tags": "$BUILD_TAGS",
-            "files": {
-              "arm64-v8a/sing-box-lx": {
-                "sha256": "$ARM64_SHA",
-                "size": $ARM64_SIZE
-              },
-              "armeabi-v7a/sing-box-lx": {
-                "sha256": "$ARM32_SHA",
-                "size": $ARM32_SIZE
-              }
-            }
-          }
-          EOF_MANIFEST
-
-          python3 - <<'PY_MANIFEST'
-          import json
-          with open('out/technical/sing_box_lx/manifest.json', encoding='utf-8') as f:
-              data = json.load(f)
-          assert data['name'] == 'sing-box-lx'
-          assert data['license'] == 'GPL-3.0'
-          assert set(data['files']) == {'arm64-v8a/sing-box-lx', 'armeabi-v7a/sing-box-lx'}
-          PY_MANIFEST
-
-          (cd "$ROOT" && zip -9 -r ../sing_box_lx.zip manifest.json arm64-v8a/sing-box-lx armeabi-v7a/sing-box-lx)
-          unzip -t out/technical/sing_box_lx.zip
-          unzip -Z1 out/technical/sing_box_lx.zip | grep -Fx 'manifest.json'
-          unzip -Z1 out/technical/sing_box_lx.zip | grep -Fx 'arm64-v8a/sing-box-lx'
-          unzip -Z1 out/technical/sing_box_lx.zip | grep -Fx 'armeabi-v7a/sing-box-lx'
-          ls -lh out/technical/sing_box_lx.zip
-
-      - name: Upload sing_box_lx.zip artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: sing-box-lx-technical-asset
-          path: out/technical/sing_box_lx.zip
-          retention-days: 1
-
   build_hysteria2:
     name: build hysteria2 ${{ matrix.abi }}
     runs-on: ubuntu-latest
@@ -5591,70 +5499,6 @@ jobs:
           path: out/tg-ws-proxy/${{ matrix.abi }}/tg-ws-proxy
           retention-days: 1
 
-  package_tg_ws_proxy_asset:
-    name: package tg_ws_proxy.zip
-    runs-on: ubuntu-latest
-    needs:
-      - build_tg_ws_proxy
-    if: needs.build_tg_ws_proxy.result == 'success'
-
-    steps:
-      - name: Download tg-ws-proxy arm64
-        uses: actions/download-artifact@v8
-        with:
-          name: tg-ws-proxy-arm64
-          path: out/tg-ws-proxy/arm64-v8a
-
-      - name: Download tg-ws-proxy arm32
-        uses: actions/download-artifact@v8
-        with:
-          name: tg-ws-proxy-arm32
-          path: out/tg-ws-proxy/armeabi-v7a
-
-      - name: Build tg_ws_proxy.zip
-        run: |
-          set -euo pipefail
-          mkdir -p out/technical/tg_ws_proxy/arm64-v8a out/technical/tg_ws_proxy/armeabi-v7a
-          cp -f out/tg-ws-proxy/arm64-v8a/tg-ws-proxy out/technical/tg_ws_proxy/arm64-v8a/tg-ws-proxy
-          cp -f out/tg-ws-proxy/armeabi-v7a/tg-ws-proxy out/technical/tg_ws_proxy/armeabi-v7a/tg-ws-proxy
-          chmod 755 out/technical/tg_ws_proxy/arm64-v8a/tg-ws-proxy out/technical/tg_ws_proxy/armeabi-v7a/tg-ws-proxy
-          ARM64_SHA="$(sha256sum out/technical/tg_ws_proxy/arm64-v8a/tg-ws-proxy | cut -d ' ' -f1)"
-          ARM32_SHA="$(sha256sum out/technical/tg_ws_proxy/armeabi-v7a/tg-ws-proxy | cut -d ' ' -f1)"
-          ARM64_SIZE="$(stat -c%s out/technical/tg_ws_proxy/arm64-v8a/tg-ws-proxy)"
-          ARM32_SIZE="$(stat -c%s out/technical/tg_ws_proxy/armeabi-v7a/tg-ws-proxy)"
-          cat > out/technical/tg_ws_proxy/manifest.json <<EOF_MANIFEST
-          {
-            "name": "tg-ws-proxy",
-            "version": "$TG_WS_PROXY_REF",
-            "source": "https://github.com/valnesfjord/tg-ws-proxy-rs",
-            "ref": "$TG_WS_PROXY_REF",
-            "files": {
-              "arm64-v8a/tg-ws-proxy": {
-                "sha256": "$ARM64_SHA",
-                "size": $ARM64_SIZE
-              },
-              "armeabi-v7a/tg-ws-proxy": {
-                "sha256": "$ARM32_SHA",
-                "size": $ARM32_SIZE
-              }
-            }
-          }
-          EOF_MANIFEST
-          (cd out/technical/tg_ws_proxy && zip -9 -r ../tg_ws_proxy.zip manifest.json arm64-v8a/tg-ws-proxy armeabi-v7a/tg-ws-proxy)
-          unzip -t out/technical/tg_ws_proxy.zip
-          unzip -Z1 out/technical/tg_ws_proxy.zip | grep -Fx 'manifest.json'
-          unzip -Z1 out/technical/tg_ws_proxy.zip | grep -Fx 'arm64-v8a/tg-ws-proxy'
-          unzip -Z1 out/technical/tg_ws_proxy.zip | grep -Fx 'armeabi-v7a/tg-ws-proxy'
-          ls -lh out/technical/tg_ws_proxy.zip
-
-      - name: Upload tg_ws_proxy.zip artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: tg-ws-proxy-technical-asset
-          path: out/technical/tg_ws_proxy.zip
-          retention-days: 1
-
-
   build_tgws_plugin_apk:
     name: build TGWS plugin APK
     runs-on: ubuntu-latest
@@ -6860,8 +6704,6 @@ jobs:
     needs:
       - build_gate
       - build_apk
-      - package_tg_ws_proxy_asset
-      - package_singbox_lx_asset
       - build_tgws_plugin_apk
     if: always() && github.ref == 'refs/heads/main' && needs.build_apk.result == 'success'
 
@@ -6895,19 +6737,6 @@ jobs:
           name: zdt-module-component-assets
           path: out/technical/module-components
 
-      - name: Download tg_ws_proxy.zip artifact
-        if: needs.package_tg_ws_proxy_asset.result == 'success'
-        uses: actions/download-artifact@v8
-        with:
-          name: tg-ws-proxy-technical-asset
-          path: out/technical
-
-      - name: Download sing_box_lx.zip artifact
-        if: needs.package_singbox_lx_asset.result == 'success'
-        uses: actions/download-artifact@v8
-        with:
-          name: sing-box-lx-technical-asset
-          path: out/technical
 
       - name: Download TGWS plugin technical assets
         if: needs.build_tgws_plugin_apk.result == 'success'
@@ -6929,8 +6758,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
           BUILD_START_TS: ${{ needs.build_gate.outputs.build_start_ts }}
-          TG_WS_PROXY_PACKAGE_RESULT: ${{ needs.package_tg_ws_proxy_asset.result }}
-          SING_BOX_LX_PACKAGE_RESULT: ${{ needs.package_singbox_lx_asset.result }}
           TGWS_PLUGIN_BUILD_RESULT: ${{ needs.build_tgws_plugin_apk.result }}
         run: |
           set -euo pipefail
@@ -7328,60 +7155,6 @@ jobs:
           upload_asset_with_retry "$SERVICE_TAG" "$SERVICE_NONROOT_APK" "ZDT-D-service-build-nonroot.apk"
           SERVICE_NONROOT_UPLOAD_MODE="$UPLOAD_MODE"
           SERVICE_NONROOT_UPLOAD_ATTEMPTS="$UPLOAD_ATTEMPTS"
-
-          TG_WS_PROXY_ASSET="out/technical/tg_ws_proxy.zip"
-          TG_WS_PROXY_UPLOAD_MODE="skipped"
-          TG_WS_PROXY_UPLOAD_ATTEMPTS="0"
-          SING_BOX_LX_ASSET="out/technical/sing_box_lx.zip"
-          SING_BOX_LX_UPLOAD_MODE="skipped"
-          SING_BOX_LX_UPLOAD_ATTEMPTS="0"
-          TGWS_PLUGIN_APK="out/technical/tgws-plugin/zdt-d-tgws-plugin.apk"
-          TGWS_PLUGIN_MANIFEST="out/technical/tgws-plugin/tgws-plugin.json"
-          TGWS_PLUGIN_UPLOAD_MODE="skipped"
-          TGWS_PLUGIN_UPLOAD_ATTEMPTS="0"
-
-          if [[ "${TG_WS_PROXY_PACKAGE_RESULT:-skipped}" != "success" ]]; then
-            echo "::warning::tg-ws-proxy technical asset was not rebuilt: package job result=${TG_WS_PROXY_PACKAGE_RESULT:-unknown}. Existing Technical_Assets/tg_ws_proxy.zip is left untouched."
-          elif [[ ! -s "$TG_WS_PROXY_ASSET" ]]; then
-            echo "::error::tg_ws_proxy.zip technical asset is missing after successful package job: $TG_WS_PROXY_ASSET"
-            echo "::warning::Existing Technical_Assets/tg_ws_proxy.zip is left untouched."
-          else
-            if gh release view "$TECHNICAL_TAG" >/dev/null 2>&1; then
-              gh release edit "$TECHNICAL_TAG" --title "$TECHNICAL_TITLE" --prerelease --latest=false
-            else
-              gh release create "$TECHNICAL_TAG" --target "$FULL_SHA" --title "$TECHNICAL_TITLE" --notes "Technical assets used by ZDT-D optional components." --prerelease --latest=false
-            fi
-            if upload_optional_asset_clobber_only "$TECHNICAL_TAG" "$TG_WS_PROXY_ASSET#tg_ws_proxy.zip" "tg_ws_proxy.zip"; then
-              TG_WS_PROXY_UPLOAD_MODE="$OPTIONAL_UPLOAD_MODE"
-              TG_WS_PROXY_UPLOAD_ATTEMPTS="$OPTIONAL_UPLOAD_ATTEMPTS"
-            else
-              TG_WS_PROXY_UPLOAD_MODE="failed-clobber-only"
-              TG_WS_PROXY_UPLOAD_ATTEMPTS="$OPTIONAL_UPLOAD_ATTEMPTS"
-              echo "::warning::Existing Technical_Assets/tg_ws_proxy.zip was not deleted or replaced by fallback."
-            fi
-          fi
-
-          if [[ "${SING_BOX_LX_PACKAGE_RESULT:-skipped}" != "success" ]]; then
-            echo "::warning::sing-box-lx technical asset was not rebuilt: package job result=${SING_BOX_LX_PACKAGE_RESULT:-unknown}. Existing Technical_Assets/sing_box_lx.zip is left untouched."
-          elif [[ ! -s "$SING_BOX_LX_ASSET" ]]; then
-            echo "::error::sing_box_lx.zip technical asset is missing after successful package job: $SING_BOX_LX_ASSET"
-            echo "::warning::Existing Technical_Assets/sing_box_lx.zip is left untouched."
-          else
-            if gh release view "$TECHNICAL_TAG" >/dev/null 2>&1; then
-              gh release edit "$TECHNICAL_TAG" --title "$TECHNICAL_TITLE" --prerelease --latest=false
-            else
-              gh release create "$TECHNICAL_TAG" --target "$FULL_SHA" --title "$TECHNICAL_TITLE" --notes "Technical assets used by ZDT-D optional components." --prerelease --latest=false
-            fi
-            if upload_optional_asset_clobber_only "$TECHNICAL_TAG" "$SING_BOX_LX_ASSET#sing_box_lx.zip" "sing_box_lx.zip"; then
-              SING_BOX_LX_UPLOAD_MODE="$OPTIONAL_UPLOAD_MODE"
-              SING_BOX_LX_UPLOAD_ATTEMPTS="$OPTIONAL_UPLOAD_ATTEMPTS"
-            else
-              SING_BOX_LX_UPLOAD_MODE="failed-clobber-only"
-              SING_BOX_LX_UPLOAD_ATTEMPTS="$OPTIONAL_UPLOAD_ATTEMPTS"
-              echo "::warning::Existing Technical_Assets/sing_box_lx.zip was not deleted or replaced by fallback."
-            fi
-          fi
-
 
           if [[ "${TGWS_PLUGIN_BUILD_RESULT:-skipped}" != "success" ]]; then
             echo "::warning::TGWS plugin APK was not rebuilt: job result=${TGWS_PLUGIN_BUILD_RESULT:-unknown}. Existing Technical_Assets plugin assets are left untouched."

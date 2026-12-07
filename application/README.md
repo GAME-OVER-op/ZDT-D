@@ -156,6 +156,9 @@ The startup failure and runtime service-unavailable screens provide an explicit
 daemon restart action. Restart preserves the saved runtime state; Retry only
 repeats the connection handshake.
 
+The startup loading screen is dismissed as soon as the daemon status is received.
+The ten-second handshake retry window is not a minimum display time.
+
 ### Support
 
 Shows project support links and related user information.

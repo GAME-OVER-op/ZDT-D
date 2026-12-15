@@ -205,6 +205,7 @@ private fun TgWsProxyUtilityCard(
     icon = Icons.Outlined.Send,
     installed = state.installed,
     isWorking = state.isWorking,
+    isRemoving = state.stage == TgWsProxyComponentStage.REMOVING,
     statusText = tgWsProxyStatusText(state),
     progressPercent = state.progressPercent,
     downloadedBytes = state.downloadedBytes,
@@ -235,6 +236,7 @@ private fun SingBoxLxUtilityCard(
     icon = Icons.Outlined.Dns,
     installed = state.installed,
     isWorking = state.isWorking,
+    isRemoving = state.stage == SingBoxLxComponentStage.REMOVING,
     statusText = singBoxLxStatusText(state),
     progressPercent = state.progressPercent,
     downloadedBytes = state.downloadedBytes,
@@ -264,6 +266,7 @@ private fun GenericRootComponentCard(
   onShowReleases: (() -> Unit)? = null,
 ) {
   val statusText = when {
+    state.stage == RootBinaryComponentStage.REMOVING -> stringResource(R.string.optional_tools_status_removing)
     installed && state.stage != RootBinaryComponentStage.FAILED -> stringResource(R.string.optional_tools_status_installed)
     state.stage == RootBinaryComponentStage.DOWNLOADING -> stringResource(R.string.optional_tools_status_downloading)
     state.stage == RootBinaryComponentStage.UNPACKING -> stringResource(R.string.optional_tools_status_unpacking)
@@ -279,6 +282,7 @@ private fun GenericRootComponentCard(
     icon = Icons.Outlined.Extension,
     installed = installed,
     isWorking = state.isWorking,
+    isRemoving = state.stage == RootBinaryComponentStage.REMOVING,
     statusText = statusText,
     progressPercent = state.progressPercent,
     downloadedBytes = state.downloadedBytes,
@@ -304,6 +308,7 @@ private fun OptionalBinaryUtilityCard(
   icon: ImageVector,
   installed: Boolean,
   isWorking: Boolean,
+  isRemoving: Boolean = false,
   statusText: String,
   progressPercent: Int,
   downloadedBytes: Long,
@@ -382,7 +387,7 @@ private fun OptionalBinaryUtilityCard(
         accentColor = accentColor,
       )
 
-      if (isWorking) {
+      if (isWorking && !isRemoving) {
         OptionalToolProgress(
           progressPercent = progressPercent,
           downloadedBytes = downloadedBytes,
@@ -459,6 +464,7 @@ private fun OptionalBinaryUtilityCard(
 
 @Composable
 private fun tgWsProxyStatusText(state: TgWsProxyComponentState): String = when {
+  state.stage == TgWsProxyComponentStage.REMOVING -> stringResource(R.string.optional_tools_status_removing)
   state.installed -> stringResource(R.string.optional_tools_status_installed)
   state.stage == TgWsProxyComponentStage.DOWNLOADING -> stringResource(R.string.optional_tools_status_downloading)
   state.stage == TgWsProxyComponentStage.UNPACKING -> stringResource(R.string.optional_tools_status_unpacking)
@@ -470,6 +476,7 @@ private fun tgWsProxyStatusText(state: TgWsProxyComponentState): String = when {
 
 @Composable
 private fun singBoxLxStatusText(state: SingBoxLxComponentState): String = when {
+  state.stage == SingBoxLxComponentStage.REMOVING -> stringResource(R.string.optional_tools_status_removing)
   state.installed && state.stage != SingBoxLxComponentStage.FAILED -> stringResource(R.string.optional_tools_status_installed)
   state.stage == SingBoxLxComponentStage.DOWNLOADING -> stringResource(R.string.optional_tools_status_downloading)
   state.stage == SingBoxLxComponentStage.UNPACKING -> stringResource(R.string.optional_tools_status_unpacking)

@@ -1259,6 +1259,7 @@ Protection does not work in hotspot mode. If hotspot is enabled and sing-box is 
     <string name="optional_tools_status_unpacking">Unpacking…</string>
     <string name="optional_tools_status_verifying">Verifying…</string>
     <string name="optional_tools_status_installing">Installing…</string>
+    <string name="optional_tools_status_removing">Removing…</string>
     <string name="optional_tools_status_failed">Failed</string>
     <string name="optional_tools_download_progress">%1$d%% • %2$s / %3$s</string>
     <string name="optional_tools_progress_percent">%1$d%%</string>

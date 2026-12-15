@@ -7184,13 +7184,15 @@ private fun shQuote(s: String): String {
       }
       val componentResult = runCatching { api.getComponents() }
       val componentReport = componentResult.getOrElse { _uiState.value.components }
-      _uiState.update {
-        it.copy(
-          tgWsProxy = tgWsState,
-          singBoxLx = lxState,
-          rootComponents = genericStates,
+      _uiState.update { st ->
+        st.copy(
+          tgWsProxy = if (st.tgWsProxy.stage == TgWsProxyComponentStage.REMOVING) st.tgWsProxy else tgWsState,
+          singBoxLx = if (st.singBoxLx.stage == SingBoxLxComponentStage.REMOVING) st.singBoxLx else lxState,
+          rootComponents = st.rootComponents.mapValues { (id, state) ->
+            if (state.stage == RootBinaryComponentStage.REMOVING) state else genericStates[id] ?: state
+          } + genericStates.filterKeys { it !in st.rootComponents },
           components = componentReport,
-          componentsResolved = componentResult.isSuccess || it.componentsResolved,
+          componentsResolved = componentResult.isSuccess || st.componentsResolved,
         )
       }
     }
@@ -7219,6 +7221,9 @@ private fun shQuote(s: String): String {
   }
 
   override fun removeTgWsProxy() {
+    _uiState.update { st ->
+      st.copy(tgWsProxy = st.tgWsProxy.copy(stage = TgWsProxyComponentStage.REMOVING, errorMessage = null))
+    }
     launchIO {
       val state = runCatching { tgWsProxyRepository.remove() }.getOrElse {
         TgWsProxyComponentState(
@@ -7275,6 +7280,15 @@ private fun shQuote(s: String): String {
   }
 
   override fun removeSingBoxLx() {
+    _uiState.update { st ->
+      st.copy(
+        singBoxLx = st.singBoxLx.copy(
+          stage = SingBoxLxComponentStage.REMOVING,
+          error = null,
+          errorDetail = null,
+        ),
+      )
+    }
     launchIO {
       val state = runCatching { singBoxLxRepository.remove() }.getOrElse {
         SingBoxLxComponentState(
@@ -7366,6 +7380,14 @@ private fun shQuote(s: String): String {
 
   override fun removeRootComponent(componentId: String) {
     val spec = RootBinaryComponentCatalog.find(componentId) ?: return
+    _uiState.update { st ->
+      val current = st.rootComponents[componentId] ?: RootBinaryComponentState(id = componentId)
+      st.copy(
+        rootComponents = st.rootComponents + (
+          componentId to current.copy(stage = RootBinaryComponentStage.REMOVING, errorMessage = null)
+        ),
+      )
+    }
     launchIO {
       val state = runCatching { rootBinaryComponentRepository.remove(spec) }.getOrElse { error ->
         RootBinaryComponentState(

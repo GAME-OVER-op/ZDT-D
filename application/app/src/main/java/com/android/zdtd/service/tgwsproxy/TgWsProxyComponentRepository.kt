@@ -19,6 +19,7 @@ enum class TgWsProxyComponentStage {
     UNPACKING,
     VERIFYING,
     INSTALLING,
+    REMOVING,
     INSTALLED,
     FAILED,
 }
@@ -38,7 +39,8 @@ data class TgWsProxyComponentState(
         get() = stage == TgWsProxyComponentStage.DOWNLOADING ||
             stage == TgWsProxyComponentStage.UNPACKING ||
             stage == TgWsProxyComponentStage.VERIFYING ||
-            stage == TgWsProxyComponentStage.INSTALLING
+            stage == TgWsProxyComponentStage.INSTALLING ||
+            stage == TgWsProxyComponentStage.REMOVING
 }
 
 class TgWsProxyComponentRepository(

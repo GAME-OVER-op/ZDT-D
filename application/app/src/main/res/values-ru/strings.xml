@@ -1257,6 +1257,7 @@ APatch: 10700+</string>
     <string name="optional_tools_status_unpacking">Распаковка…</string>
     <string name="optional_tools_status_verifying">Проверка…</string>
     <string name="optional_tools_status_installing">Установка…</string>
+    <string name="optional_tools_status_removing">Удаление…</string>
     <string name="optional_tools_status_failed">Ошибка</string>
     <string name="optional_tools_download_progress">%1$d%% • %2$s / %3$s</string>
     <string name="optional_tools_progress_percent">%1$d%%</string>

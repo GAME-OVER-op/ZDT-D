@@ -71,6 +71,7 @@ enum class RootBinaryComponentStage {
   UNPACKING,
   VERIFYING,
   INSTALLING,
+  REMOVING,
   INSTALLED,
   FAILED,
 }
@@ -91,7 +92,8 @@ data class RootBinaryComponentState(
     get() = stage == RootBinaryComponentStage.DOWNLOADING ||
       stage == RootBinaryComponentStage.UNPACKING ||
       stage == RootBinaryComponentStage.VERIFYING ||
-      stage == RootBinaryComponentStage.INSTALLING
+      stage == RootBinaryComponentStage.INSTALLING ||
+      stage == RootBinaryComponentStage.REMOVING
 }
 
 class ComponentSelectionStore(private val root: RootConfigManager) {

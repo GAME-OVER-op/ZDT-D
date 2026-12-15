@@ -19,6 +19,7 @@ enum class SingBoxLxComponentStage {
     UNPACKING,
     VERIFYING,
     INSTALLING,
+    REMOVING,
     INSTALLED,
     FAILED,
 }
@@ -50,7 +51,8 @@ data class SingBoxLxComponentState(
         get() = stage == SingBoxLxComponentStage.DOWNLOADING ||
             stage == SingBoxLxComponentStage.UNPACKING ||
             stage == SingBoxLxComponentStage.VERIFYING ||
-            stage == SingBoxLxComponentStage.INSTALLING
+            stage == SingBoxLxComponentStage.INSTALLING ||
+            stage == SingBoxLxComponentStage.REMOVING
 }
 
 /**
@@ -308,34 +310,14 @@ class SingBoxLxComponentRepository(
     }
 
     private fun validateManifest(manifest: JSONObject) {
-        if (manifest.optString("name", "") != COMPONENT_NAME) {
-            fail(SingBoxLxComponentError.PACKAGE, "Unexpected component name")
+        if (manifest.optInt("schema", 0) != 1) {
+            fail(SingBoxLxComponentError.PACKAGE, "Unsupported manifest schema")
+        }
+        if (manifest.optString("component", "").trim() != COMPONENT_NAME) {
+            fail(SingBoxLxComponentError.PACKAGE, "Unexpected component id")
         }
         if (manifest.optString("version", "").trim().isEmpty()) {
             fail(SingBoxLxComponentError.PACKAGE, "Version is missing from manifest")
-        }
-        if (manifest.optString("source", "").trim() != EXPECTED_SOURCE) {
-            fail(SingBoxLxComponentError.PACKAGE, "Unexpected component source")
-        }
-        val ref = manifest.optString("ref", "").trim()
-        if (!ref.matches(Regex("^v[0-9A-Za-z._+-]+$"))) {
-            fail(SingBoxLxComponentError.PACKAGE, "Component ref is missing or invalid")
-        }
-        val commit = manifest.optString("commit", "").trim()
-        if (!commit.matches(Regex("^[0-9a-fA-F]{40}$"))) {
-            fail(SingBoxLxComponentError.PACKAGE, "Component commit is missing or invalid")
-        }
-        if (manifest.optString("license", "").trim() != EXPECTED_LICENSE) {
-            fail(SingBoxLxComponentError.PACKAGE, "Unexpected component license")
-        }
-        val buildTags = manifest.optString("build_tags", "")
-            .split(',')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toSet()
-        val missingTags = REQUIRED_BUILD_TAGS - buildTags
-        if (missingTags.isNotEmpty()) {
-            fail(SingBoxLxComponentError.PACKAGE, "Required build tags are missing: ${missingTags.sorted().joinToString()}")
         }
     }
 
@@ -406,14 +388,11 @@ class SingBoxLxComponentRepository(
     private fun writeComponentInfo(abi: String, version: String, manifest: JSONObject) {
         val info = JSONObject()
             .put("installed", true)
+            .put("component", COMPONENT_NAME)
             .put("name", COMPONENT_NAME)
             .put("selected_abi", abi)
             .put("installed_version", version)
-            .put("source", manifest.optString("source", ""))
-            .put("ref", manifest.optString("ref", ""))
-            .put("commit", manifest.optString("commit", ""))
-            .put("license", manifest.optString("license", ""))
-            .put("build_tags", manifest.optString("build_tags", ""))
+            .put("build", manifest.optString("build", ""))
             .put("installed_at_unix", System.currentTimeMillis() / 1000L)
 
         if (!root.writeTextFile(COMPONENT_INFO_TMP_PATH, info.toString(2))) {
@@ -536,9 +515,6 @@ class SingBoxLxComponentRepository(
         private const val COMPONENT_INFO_TMP_PATH = "$COMPONENT_INFO_PATH.tmp"
         private const val COMPONENT_INFO_BACKUP_PATH = "$COMPONENT_INFO_PATH.bak"
         private const val DOWNLOAD_URL = "https://github.com/GAME-OVER-op/ZDT-D/releases/download/Technical_Assets/$ARCHIVE_FILE"
-        private const val EXPECTED_SOURCE = "https://github.com/Leadaxe/sing-box-lx"
-        private const val EXPECTED_LICENSE = "GPL-3.0"
-        private val REQUIRED_BUILD_TAGS = setOf("with_gvisor", "with_quic", "with_utls", "with_xhttp", "with_awg", "with_lx_chain")
         private const val MIN_EXPECTED_ARCHIVE_BYTES = 1_000_000L
         private const val MAX_EXPECTED_ARCHIVE_BYTES = 128L * 1024L * 1024L
         private const val MIN_EXPECTED_BINARY_BYTES = 1_000_000L

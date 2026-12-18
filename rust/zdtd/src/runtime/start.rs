@@ -1017,58 +1017,94 @@ fn any_main_service_running(plan: &RuntimePlan) -> bool {
     let hysteria2_vpn_expected = plan.sanity_backend_expected(ProgramId::Hysteria2);
     let tgwsproxy_expected = plan.tgwsproxy_expected();
 
-    // Probe only the buckets this check actually reads, and only the optional ones that are
-    // expected. The engines below are checked through their own is_running() helpers instead, so
-    // asking stats for them would just add pidof/pgrep/ps calls on every one of the 20 attempts.
-    let mut wait_probe: Vec<&str> = vec![
-        ProgramId::Nfqws.canonical(),
-        ProgramId::Nfqws2.canonical(),
-        ProgramId::ByeDpi.canonical(),
-        ProgramId::DpiTunnel.canonical(),
-        ProgramId::SingBox.canonical(),
-        ProgramId::SingBoxLx.canonical(),
-        ProgramId::WireProxy.canonical(),
-        ProgramId::MyProxy.canonical(),
-        ProgramId::MyProgram.canonical(),
-        ProgramId::Tor.canonical(),
-        ProgramId::OperaProxy.canonical(),
-        ProgramId::Urnetwork.canonical(),
-    ];
-    if dnscrypt_expected {
-        wait_probe.push(ProgramId::DnsCrypt.canonical());
+    let service_running = |r: &stats::Report| -> bool {
+        r.zapret.count > 0
+            || r.zapret2.count > 0
+            || r.byedpi.count > 0
+            || r.dpitunnel.count > 0
+            || r.sing_box.count > 0
+            || r.sing_box_lx.count > 0
+            || r.wireproxy.count > 0
+            || r.myproxy.count > 0
+            || r.myprogram.count > 0
+            || r.tor.count > 0
+            || r.opera.opera.count > 0
+            || (tgwsproxy_expected && tgwsproxy::is_running())
+            || r.urnetwork.count > 0
+            || (dnscrypt_expected && r.dnscrypt.count > 0)
+            || (openvpn_expected && openvpn::is_running())
+            || (amneziawg_expected && amneziawg::is_running())
+            || (tun2socks_expected && tun2socks::is_running())
+            || (myvpn_expected && vpn_netd_has_applied_owner(ProgramId::MyVpn))
+            || (mihomo_expected && mihomo::is_running())
+            || (mieru_expected && mieru::is_running())
+            || (singbox_vpn_expected && singbox::is_running() && vpn_netd_has_applied_owner(ProgramId::SingBox))
+            || (singbox_lx_vpn_expected && singbox_lx::is_running() && vpn_netd_has_applied_owner(ProgramId::SingBoxLx))
+            || (hysteria2_vpn_expected && hysteria2::is_running() && vpn_netd_has_applied_owner(ProgramId::Hysteria2))
+    };
+
+    // Probe only what is enabled on this device. Ids come from the registry state files and
+    // the runtime plan, so a new program or a different API/canonical spelling cannot silently
+    // drop a bucket. Typed ProgramId values are used instead of hand-maintained strings.
+    let mut probe_ids: Vec<ProgramId> = Vec::new();
+    for desc in program::PROGRAMS {
+        if matches!(desc.id, ProgramId::ProxyInfo | ProgramId::BlockedQuic) {
+            continue;
+        }
+        let enabled = match desc.state_kind {
+            program::StateKind::ProfilesActive => active_profiles_enabled(desc.id),
+            program::StateKind::EnabledActive | program::StateKind::EnabledJson => simple_enabled_json(desc.id),
+        };
+        if enabled {
+            probe_ids.push(desc.id);
+        }
+    }
+    for id in [
+        ProgramId::OpenVpn,
+        ProgramId::AmneziaWg,
+        ProgramId::Tun2Socks,
+        ProgramId::MyVpn,
+        ProgramId::Mihomo,
+        ProgramId::Mieru,
+        ProgramId::SingBox,
+        ProgramId::SingBoxLx,
+        ProgramId::Hysteria2,
+    ] {
+        if plan.sanity_backend_expected(id) && !probe_ids.contains(&id) {
+            probe_ids.push(id);
+        }
+    }
+    if plan.dnscrypt_expected() && !probe_ids.contains(&ProgramId::DnsCrypt) {
+        probe_ids.push(ProgramId::DnsCrypt);
+    }
+    if plan.tgwsproxy_expected() && !probe_ids.contains(&ProgramId::TgwsProxy) {
+        probe_ids.push(ProgramId::TgwsProxy);
+    }
+    probe_ids.sort_unstable();
+    probe_ids.dedup();
+
+    if probe_ids.is_empty() {
+        return stats::collect_status().map(|r| service_running(&r)).unwrap_or(false);
     }
 
     // Give processes a short moment to initialize; some binaries may exit immediately on bad args.
     for _ in 0..20 {
-        if let Ok(r) = stats::collect_status_for(&wait_probe) {
-            if r.zapret.count > 0
-                || r.zapret2.count > 0
-                || r.byedpi.count > 0
-                || r.dpitunnel.count > 0
-                || r.sing_box.count > 0
-                || r.sing_box_lx.count > 0
-                || r.wireproxy.count > 0
-                || r.myproxy.count > 0
-                || r.myprogram.count > 0
-                || r.tor.count > 0
-                || r.opera.opera.count > 0
-                || (tgwsproxy_expected && tgwsproxy::is_running())
-                || r.urnetwork.count > 0
-                || (dnscrypt_expected && r.dnscrypt.count > 0)
-                || (openvpn_expected && openvpn::is_running())
-                || (amneziawg_expected && amneziawg::is_running())
-                || (tun2socks_expected && tun2socks::is_running())
-                || (myvpn_expected && vpn_netd_has_applied_owner(ProgramId::MyVpn))
-                || (mihomo_expected && mihomo::is_running())
-                || (mieru_expected && mieru::is_running())
-                || (singbox_vpn_expected && singbox::is_running() && vpn_netd_has_applied_owner(ProgramId::SingBox))
-                || (singbox_lx_vpn_expected && singbox_lx::is_running() && vpn_netd_has_applied_owner(ProgramId::SingBoxLx))
-                || (hysteria2_vpn_expected && hysteria2::is_running() && vpn_netd_has_applied_owner(ProgramId::Hysteria2))
-            {
-                return true;
+        if !probe_ids.is_empty() {
+            if let Ok(r) = stats::collect_status_for(&probe_ids) {
+                if service_running(&r) {
+                    return true;
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(250));
+    }
+
+    // Final safety net: if the derived probe list missed an adopted or externally started
+    // service, one full scan prevents a false "nothing is running" decision.
+    if let Ok(r) = stats::collect_status() {
+        if service_running(&r) {
+            return true;
+        }
     }
     false
 }

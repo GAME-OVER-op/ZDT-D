@@ -112,45 +112,38 @@ pub fn collect_status() -> Result<StatusReport> {
 
 /// Collect current process usage for the listed programs only.
 ///
-/// PID discovery may invoke `pidof`, `pgrep -f`, or one `ps -ef` scan depending on the backend.
-/// Probing all engines when only a few are enabled is therefore one of the more expensive parts
-/// of startup. Real program ids accept their registry canonical/API spellings;
-/// helper buckets remain the explicit compatibility ids `d2s`, `t2s`, and `tun2proxy`.
+/// Program ids are typed, so a probe list cannot silently miss a bucket because of
+/// an API/canonical spelling mismatch. Helper buckets follow their owning program:
+/// `d2s` follows DNSCrypt, `t2s` follows its proxy users, and the tun2proxy group
+/// follows Tun2Socks, Mihomo and Mieru.
 ///
-/// IMPORTANT: buckets that were not requested come back empty, which is indistinguishable from
-/// "not running". Only use this where the caller knows exactly which buckets it reads. Never use
-/// it for /api/status: the UI needs CPU and memory for every program, including ones that are
-/// running while disabled.
-pub fn collect_status_for(programs: &[&str]) -> Result<StatusReport> {
+/// Buckets that were not requested come back empty; callers must include every
+/// program whose bucket they read. Never use this for /api/status: the UI needs
+/// CPU and memory for every program, including ones running while disabled.
+pub fn collect_status_for(programs: &[ProgramId]) -> Result<StatusReport> {
     collect_status_inner(Some(programs))
 }
 
-fn collect_status_inner(wanted: Option<&[&str]>) -> Result<StatusReport> {
-    // None means "everything", which keeps collect_status() behavior unchanged.
-    // Real program ids are resolved through the registry so API ids and canonical/storage ids
-    // (notably sing-box/singbox) select the same bucket. Helper buckets stay explicit strings.
-    let want_program = |id: ProgramId| {
-        wanted.map_or(true, |list| list.iter().any(|raw| ProgramId::parse(raw) == Some(id)))
-    };
-    let want_helper = |id: &str| wanted.map_or(true, |list| list.contains(&id));
+fn collect_status_inner(wanted: Option<&[ProgramId]>) -> Result<StatusReport> {
+    let want = |id: ProgramId| wanted.map_or(true, |list| list.contains(&id));
     let self_pid = std::process::id();
     let op_byedpi_port = operaproxy_byedpi_port();
 
     // Gather pids (best-effort; empty on errors).
     // Use `pidof` instead of `pgrep -f` where possible to avoid matching similarly-named processes.
     // This matters on Android where some apps/binaries can have overlapping names.
-    let dnscrypt_pids = if want_program(ProgramId::DnsCrypt) { pidof_program(ProgramId::DnsCrypt) } else { Vec::new() };
-    let d2s_pids = if want_helper("d2s") { pidof("d2s") } else { Vec::new() };
-    let nfqws_pids = if want_program(ProgramId::Nfqws) { pidof_program(ProgramId::Nfqws) } else { Vec::new() };
-    let nfqws2_pids = if want_program(ProgramId::Nfqws2) { pidof_program(ProgramId::Nfqws2) } else { Vec::new() };
+    let dnscrypt_pids = if want(ProgramId::DnsCrypt) { pidof_program(ProgramId::DnsCrypt) } else { Vec::new() };
+    let d2s_pids = if want(ProgramId::DnsCrypt) { pidof("d2s") } else { Vec::new() };
+    let nfqws_pids = if want(ProgramId::Nfqws) { pidof_program(ProgramId::Nfqws) } else { Vec::new() };
+    let nfqws2_pids = if want(ProgramId::Nfqws2) { pidof_program(ProgramId::Nfqws2) } else { Vec::new() };
     // dpitunnel-cli may present a different process name (e.g. "DPITunnel-cli")
     // depending on the build. Collect both variants.
-    let dpitunnel_pids = if want_program(ProgramId::DpiTunnel) { pidof_any(&["DPITunnel-cli", "dpitunnel-cli"]) } else { Vec::new() };
+    let dpitunnel_pids = if want(ProgramId::DpiTunnel) { pidof_any(&["DPITunnel-cli", "dpitunnel-cli"]) } else { Vec::new() };
     // t2s is used by multiple programs (opera-proxy and sing-box).
     // We expose a global `t2s` aggregate for UI, and keep `opera.t2s` as a legacy bucket
     // (t2s processes without "--web-port" in cmdline).
     // opera.t2s is derived from this group, so it is also needed for the operaproxy view.
-    let mut t2s_all_pids = if want_helper("t2s") || want_program(ProgramId::OperaProxy) { pidof_any(crate::network::t2s::PROCESS_NAMES) } else { Vec::new() };
+    let mut t2s_all_pids = if want(ProgramId::OperaProxy) || want(ProgramId::SingBox) || want(ProgramId::SingBoxLx) || want(ProgramId::WireProxy) || want(ProgramId::Tor) { pidof_any(crate::network::t2s::PROCESS_NAMES) } else { Vec::new() };
     t2s_all_pids.sort_unstable();
     t2s_all_pids.dedup();
 
@@ -163,33 +156,33 @@ fn collect_status_inner(wanted: Option<&[&str]>) -> Result<StatusReport> {
         }
         t2s_pids.push(*pid);
     }
-    let opera_proxy_pids = if want_program(ProgramId::OperaProxy) { pidof_any(crate::programs::operaproxy::PROCESS_NAMES) } else { Vec::new() };
-    let singbox_pids = if want_program(ProgramId::SingBox) { singbox_pids() } else { Vec::new() };
-    let singbox_lx_pids = if want_program(ProgramId::SingBoxLx) { singbox_lx_pids() } else { Vec::new() };
-    let hysteria2_pids = if want_program(ProgramId::Hysteria2) { hysteria2_pids() } else { Vec::new() };
-    let wireproxy_pids = if want_program(ProgramId::WireProxy) { wireproxy_pids() } else { Vec::new() };
-    let myproxy_pids = if want_program(ProgramId::MyProxy) { myproxy_t2s_pids() } else { Vec::new() };
-    let myprogram_pids = if want_program(ProgramId::MyProgram) { myprogram_main_pids() } else { Vec::new() };
-    let openvpn_pids = if want_program(ProgramId::OpenVpn) { openvpn_pids() } else { Vec::new() };
-    let amneziawg_pids = if want_program(ProgramId::AmneziaWg) { amneziawg_pids() } else { Vec::new() };
+    let opera_proxy_pids = if want(ProgramId::OperaProxy) { pidof_any(crate::programs::operaproxy::PROCESS_NAMES) } else { Vec::new() };
+    let singbox_pids = if want(ProgramId::SingBox) { singbox_pids() } else { Vec::new() };
+    let singbox_lx_pids = if want(ProgramId::SingBoxLx) { singbox_lx_pids() } else { Vec::new() };
+    let hysteria2_pids = if want(ProgramId::Hysteria2) { hysteria2_pids() } else { Vec::new() };
+    let wireproxy_pids = if want(ProgramId::WireProxy) { wireproxy_pids() } else { Vec::new() };
+    let myproxy_pids = if want(ProgramId::MyProxy) { myproxy_t2s_pids() } else { Vec::new() };
+    let myprogram_pids = if want(ProgramId::MyProgram) { myprogram_main_pids() } else { Vec::new() };
+    let openvpn_pids = if want(ProgramId::OpenVpn) { openvpn_pids() } else { Vec::new() };
+    let amneziawg_pids = if want(ProgramId::AmneziaWg) { amneziawg_pids() } else { Vec::new() };
     // The tun2proxy aggregate is built from this group, so it is needed for either id.
-    let tun2socks_pids = if want_program(ProgramId::Tun2Socks) || want_helper("tun2proxy") { tun2socks_pids() } else { Vec::new() };
-    let mihomo_pids = if want_program(ProgramId::Mihomo) { mihomo_pids() } else { Vec::new() };
-    let mihomo_tun2socks_pids = if want_helper("tun2proxy") { mihomo_tun2socks_pids() } else { Vec::new() };
-    let mieru_pids = if want_program(ProgramId::Mieru) { mieru_pids() } else { Vec::new() };
-    let tgwsproxy_pids = if want_program(ProgramId::TgwsProxy) { pidof_program(ProgramId::TgwsProxy) } else { Vec::new() };
-    let urnetwork_pids = if want_program(ProgramId::Urnetwork) { urnetwork_pids() } else { Vec::new() };
-    let mieru_tun2proxy_pids = if want_helper("tun2proxy") { mieru_tun2proxy_pids() } else { Vec::new() };
+    let tun2socks_pids = if want(ProgramId::Tun2Socks) { tun2socks_pids() } else { Vec::new() };
+    let mihomo_pids = if want(ProgramId::Mihomo) { mihomo_pids() } else { Vec::new() };
+    let mihomo_tun2socks_pids = if want(ProgramId::Mihomo) { mihomo_tun2socks_pids() } else { Vec::new() };
+    let mieru_pids = if want(ProgramId::Mieru) { mieru_pids() } else { Vec::new() };
+    let tgwsproxy_pids = if want(ProgramId::TgwsProxy) { pidof_program(ProgramId::TgwsProxy) } else { Vec::new() };
+    let urnetwork_pids = if want(ProgramId::Urnetwork) { urnetwork_pids() } else { Vec::new() };
+    let mieru_tun2proxy_pids = if want(ProgramId::Mieru) { mieru_tun2proxy_pids() } else { Vec::new() };
     let mut tun2proxy_pids = Vec::new();
     tun2proxy_pids.extend(tun2socks_pids.iter().copied());
     tun2proxy_pids.extend(mihomo_tun2socks_pids.iter().copied());
     tun2proxy_pids.extend(mieru_tun2proxy_pids.iter().copied());
     tun2proxy_pids.sort_unstable();
     tun2proxy_pids.dedup();
-    let tor_pids = if want_program(ProgramId::Tor) { tor_pids() } else { Vec::new() };
+    let tor_pids = if want(ProgramId::Tor) { tor_pids() } else { Vec::new() };
 
     // opera.byedpi is split out of this group, so it is needed for the operaproxy view too.
-    let mut byedpi_all = if want_program(ProgramId::ByeDpi) || want_program(ProgramId::OperaProxy) { pidof_any(crate::programs::byedpi::PROCESS_NAMES) } else { Vec::new() };
+    let mut byedpi_all = if want(ProgramId::ByeDpi) || want(ProgramId::OperaProxy) { pidof_any(crate::programs::byedpi::PROCESS_NAMES) } else { Vec::new() };
     byedpi_all.sort_unstable();
     byedpi_all.dedup();
 

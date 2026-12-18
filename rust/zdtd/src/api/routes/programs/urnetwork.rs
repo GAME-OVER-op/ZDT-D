@@ -23,6 +23,22 @@ struct AuthRequest {
     code: String,
 }
 
+#[derive(Deserialize)]
+struct LocationSearchRequest {
+    query: String,
+}
+
+fn default_provider_count() -> u16 {
+    20
+}
+
+#[derive(Deserialize)]
+struct ProviderRequest {
+    location_id: String,
+    #[serde(default = "default_provider_count")]
+    count: u16,
+}
+
 pub(in crate::api) fn handle(
     stream: TcpStream,
     method: &str,
@@ -205,6 +221,41 @@ pub(in crate::api) fn handle(
             })();
             match res {
                 Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
+        // --- urnetwork exit location discovery
+        ("GET", ["api", "programs", "urnetwork", "locations"]) => {
+            match crate::programs::urnetwork::locations::list_locations() {
+                Ok(locations) => write_json(stream, 200, json!({"ok": true, "locations": locations})),
+                Err(e) => write_err(stream, e),
+            }
+        }
+        ("POST", ["api", "programs", "urnetwork", "locations", "search"]) => {
+            let result = (|| -> Result<serde_json::Value> {
+                let req: LocationSearchRequest = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                let locations = crate::programs::urnetwork::locations::search_locations(&req.query)?;
+                Ok(json!({"ok": true, "locations": locations}))
+            })();
+            match result {
+                Ok(value) => write_json(stream, 200, value),
+                Err(e) => write_err(stream, e),
+            }
+        }
+        ("POST", ["api", "programs", "urnetwork", "providers"]) => {
+            let result = (|| -> Result<serde_json::Value> {
+                let req: ProviderRequest = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                let providers = crate::programs::urnetwork::locations::find_providers(
+                    &req.location_id,
+                    req.count,
+                )?;
+                Ok(json!({"ok": true, "providers": providers}))
+            })();
+            match result {
+                Ok(value) => write_json(stream, 200, value),
                 Err(e) => write_err(stream, e),
             }
         }

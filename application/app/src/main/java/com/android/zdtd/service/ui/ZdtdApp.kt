@@ -2848,7 +2848,7 @@ private fun LandscapeLogsShelf(
 
 private fun supportsProgramLogs(programId: String, profile: String?): Boolean {
   return if (profile == null) {
-    programId in setOf("operaproxy", "dnscrypt", "tor", "tgwsproxy")
+    programId in setOf("operaproxy", "dnscrypt", "tor", "tgwsproxy", "urnetwork")
   } else {
     programId in setOf(
       "nfqws",

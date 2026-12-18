@@ -1,11 +1,29 @@
 package com.android.zdtd.service.ui
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.*
@@ -14,11 +32,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,30 +45,69 @@ import com.android.zdtd.service.R
 import com.android.zdtd.service.T2sPanelActivity
 import com.android.zdtd.service.ZdtdActions
 import com.android.zdtd.service.api.ApiModels
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
-private data class UrnetworkState(
-  val enabled: Boolean = false,
-  val authorized: Boolean = false,
-  val country: String = "",
-  val region: String = "",
-  val city: String = "",
-  val providerId: String = "",
-  val shareEnabled: Boolean = false,
-  val proxyPort: Int = 19090,
-  val providerPort: Int = 19091,
-  val providerStatusEnabled: Boolean = false,
-  val t2sPort: Int = 19092,
-  val ifaceMobile: String = "auto",
-  val ifaceWifi: String = "auto",
+private const val URNETWORK_API = "/api/programs/urnetwork"
+
+private val UrBlue = Color(0xFF2A60FF)
+private val UrPink = Color(0xFFDC40F5)
+private val UrGreen = Color(0xFF31D70B)
+
+private enum class UrTab { CONNECT, LOCATIONS, APPS, SETTINGS }
+
+private data class UrSettings(
+  val authorized: Boolean,
+  val country: String,
+  val region: String,
+  val city: String,
+  val providerId: String,
+  val shareEnabled: Boolean,
+  private val providerAddr: String,
+) {
+  constructor(json: JSONObject) : this(
+    authorized = json.optBoolean("authorized"),
+    country = json.optString("country"),
+    region = json.optString("region"),
+    city = json.optString("city"),
+    providerId = json.optString("provider_id"),
+    shareEnabled = json.optBoolean("share_enabled"),
+    providerAddr = json.optString("provider_addr"),
+  )
+
+  fun payload(): JSONObject = JSONObject()
+    .put("country", country)
+    .put("region", region)
+    .put("city", city)
+    .put("provider_id", providerId)
+    .put("share_enabled", shareEnabled)
+    .put("provider_addr", providerAddr)
+}
+
+private data class UrLocation(
+  val id: String,
+  val name: String,
+  val countryCode: String,
+  val providerCount: Int,
+  val type: String,
 )
 
+private data class UrProvider(val id: String)
+
+private class UrSignInForm {
+  var email by mutableStateOf("")
+  var sentTo by mutableStateOf<String?>(null)
+  var code by mutableStateOf("")
+  var busy by mutableStateOf(false)
+}
+
 @Composable
-fun UrnetworkSection(
+internal fun UrnetworkSection(
   program: ApiModels.Program,
   programs: List<ApiModels.Program>,
   actions: ZdtdActions,
@@ -58,243 +115,687 @@ fun UrnetworkSection(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val compact = rememberIsCompactWidth()
+  var tab by rememberSaveable { mutableStateOf(UrTab.CONNECT.ordinal) }
+  var enabled by remember(program.enabled) { mutableStateOf(program.enabled) }
+  var toggling by remember { mutableStateOf(false) }
+  var settings by remember { mutableStateOf<UrSettings?>(null) }
+  var ports by remember { mutableStateOf<JSONObject?>(null) }
+  var statusCount by remember { mutableStateOf(0) }
+  var loadingSettings by remember { mutableStateOf(true) }
+  var loadingPorts by remember { mutableStateOf(true) }
+  var savingSettings by remember { mutableStateOf(false) }
+  var savingPorts by remember { mutableStateOf(false) }
+  var locations by remember { mutableStateOf(emptyList<UrLocation>()) }
+  var providers by remember { mutableStateOf(emptyList<UrProvider>()) }
+  var locationsLoading by remember { mutableStateOf(false) }
+  var locationsError by remember { mutableStateOf<String?>(null) }
+  var expandedLocation by remember { mutableStateOf<String?>(null) }
+  val signIn = remember { UrSignInForm() }
 
-  fun showSnack(msg: String) {
-    scope.launch { snackHost.showSnackbar(msg) }
+  fun notify(messageRes: Int) {
+    scope.launch { snackHost.showSnackbar(context.getString(messageRes)) }
   }
 
-  var loading by remember { mutableStateOf(true) }
-  var enabled by remember(program.enabled) { mutableStateOf(program.enabled) }
+  fun loadSettings() {
+    loadingSettings = true
+    actions.loadJsonData("$URNETWORK_API/setting") { obj ->
+      settings = obj?.takeIf { it.optBoolean("ok") }?.let(::UrSettings)
+      loadingSettings = false
+    }
+  }
 
-  var state by remember { mutableStateOf(UrnetworkState()) }
+  fun loadPorts() {
+    loadingPorts = true
+    actions.loadJsonData("$URNETWORK_API/ports") { obj ->
+      ports = obj?.takeIf { it.optBoolean("ok") }
+      loadingPorts = false
+    }
+  }
 
-  fun loadState() {
-    loading = true
-    actions.loadJsonData("/api/programs/urnetwork/setting") { sObj ->
-      actions.loadJsonData("/api/programs/urnetwork/ports") { pObj ->
-        val s = sObj ?: JSONObject()
-        val p = pObj ?: JSONObject()
-        state = UrnetworkState(
-          enabled = enabled,
-          authorized = s.optBoolean("authorized", false),
-          country = s.optString("country", ""),
-          region = s.optString("region", ""),
-          city = s.optString("city", ""),
-          providerId = s.optString("provider_id", ""),
-          shareEnabled = s.optBoolean("share_enabled", false),
-          proxyPort = p.optInt("proxy_port", 19090),
-          providerPort = p.optInt("provider_port", 19091),
-          providerStatusEnabled = p.optBoolean("provider_status_enabled", false),
-          t2sPort = p.optInt("t2s_port", 19092),
-          ifaceMobile = p.optString("iface_mobile", "auto"),
-          ifaceWifi = p.optString("iface_wifi", "auto"),
-        )
-        loading = false
+  fun loadStatus() {
+    actions.loadJsonData("/api/status") { obj ->
+      statusCount = obj?.optJSONObject("urnetwork")?.optInt("count", 0) ?: 0
+    }
+  }
+
+  fun loadLocations(search: String?) {
+    locationsLoading = true
+    locationsError = null
+    val onDone: (JSONObject?) -> Unit = { obj ->
+      if (obj?.optBoolean("ok") == true) {
+        locations = parseUrLocations(obj.optJSONArray("locations"))
+      } else {
+        val detail = obj?.optString("error").orEmpty().ifBlank {
+          context.getString(R.string.urnetwork_picker_error, "")
+        }
+        locationsError = detail
+      }
+      locationsLoading = false
+    }
+    if (search.isNullOrBlank()) {
+      actions.loadJsonData("$URNETWORK_API/locations", onDone)
+    } else {
+      actions.postJsonResult(
+        "$URNETWORK_API/locations/search",
+        JSONObject().put("query", search.trim()),
+        onDone,
+      )
+    }
+  }
+
+  fun loadProviders(locationId: String) {
+    providers = emptyList()
+    actions.postJsonResult(
+      "$URNETWORK_API/providers",
+      JSONObject().put("location_id", locationId).put("count", 20),
+    ) { obj ->
+      providers = if (obj?.optBoolean("ok") == true) {
+        parseUrProviders(obj.optJSONArray("providers"))
+      } else {
+        emptyList()
       }
     }
   }
 
-  LaunchedEffect(Unit) { loadState() }
+  fun saveSettings(next: UrSettings, onDone: (Boolean) -> Unit = {}) {
+    if (savingSettings) return
+    savingSettings = true
+    actions.saveJsonData("$URNETWORK_API/setting", next.payload()) { ok ->
+      if (ok) settings = next
+      savingSettings = false
+      onDone(ok)
+      notify(if (ok) R.string.saved_apply_after_restart else R.string.save_failed)
+    }
+  }
 
-  var tab by rememberSaveable { mutableStateOf(0) }
-  val labels = listOf(
-    stringResource(R.string.urnetwork_tab_login),
-    stringResource(R.string.urnetwork_tab_settings),
-    stringResource(R.string.tab_apps),
-    stringResource(R.string.tab_logs),
-  )
+  fun setEnabled(next: Boolean) {
+    if (toggling) return
+    if (next && settings?.authorized != true) {
+      notify(R.string.urnetwork_login_required)
+      return
+    }
+    toggling = true
+    actions.setProgramEnabled(program.id, next) { ok ->
+      if (ok) enabled = next
+      toggling = false
+      notify(if (ok) R.string.saved_apply_after_restart else R.string.toggle_failed)
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    loadSettings()
+    loadPorts()
+    loadStatus()
+    while (isActive) {
+      delay(4_000L)
+      loadStatus()
+    }
+  }
 
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    EnabledCard(
-      title = stringResource(R.string.enabled_card_program_title),
-      checked = enabled,
-      onCheckedChange = { next ->
-        actions.setProgramEnabled("urnetwork", next) { ok ->
-          if (ok) {
-            enabled = next
-            if (next && !state.authorized) showSnack(context.getString(R.string.urnetwork_login_required))
-          } else {
-            showSnack(context.getString(R.string.toggle_failed))
-          }
-        }
-      },
+    StrategicProfileTabs(
+      tabs = listOf(
+        UrTab.CONNECT.ordinal to stringResource(R.string.urnetwork_tab_connect),
+        UrTab.LOCATIONS.ordinal to stringResource(R.string.urnetwork_tab_locations),
+        UrTab.APPS.ordinal to stringResource(R.string.tab_apps),
+        UrTab.SETTINGS.ordinal to stringResource(R.string.settings_title),
+      ),
+      selected = tab,
+      onSelect = { tab = it },
+      activeTextColor = UrBlue,
     )
 
-    // Tab selector
-    Card(
-      shape = RoundedCornerShape(12.dp),
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        labels.forEachIndexed { idx, label ->
-          FilterChip(
-            selected = tab == idx,
-            onClick = { tab = idx },
-            label = { Text(label) },
-            modifier = Modifier.weight(1f),
-          )
+    AnimatedContent(
+      targetState = tab,
+      modifier = Modifier.fillMaxWidth(),
+      transitionSpec = {
+        val direction = if (targetState > initialState) 1 else -1
+        val enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { direction * it / 8 }
+        val exit = fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { -direction * it / 8 }
+        enter togetherWith exit
+      },
+      label = "urnetworkTab",
+    ) { selected ->
+      when (UrTab.entries[selected]) {
+        UrTab.CONNECT -> {
+          val current = settings
+          if (current == null) {
+            UrLoadPanel(loadingSettings, ::loadSettings)
+          } else {
+            UrConnectTab(
+              settings = current,
+              enabled = enabled,
+              running = statusCount > 0,
+              busy = toggling || savingSettings,
+              signIn = signIn,
+              onToggle = ::setEnabled,
+              onOpenLocations = { tab = UrTab.LOCATIONS.ordinal },
+              onSave = ::saveSettings,
+              onAuthorized = { settings = settings?.copy(authorized = true) },
+              actions = actions,
+              notify = ::notify,
+            )
+          }
+        }
+        UrTab.LOCATIONS -> {
+          val current = settings
+          if (current == null) {
+            UrLoadPanel(loadingSettings, ::loadSettings)
+          } else {
+            UrLocationsTab(
+              settings = current,
+              locations = locations,
+              providers = providers,
+              loading = locationsLoading,
+              errorText = locationsError,
+              expandedLocation = expandedLocation,
+              busy = savingSettings,
+              onSearch = ::loadLocations,
+              onExpand = { id ->
+                expandedLocation = if (expandedLocation == id) null else id
+                if (expandedLocation == id) loadProviders(id)
+              },
+              onUseLocation = { loc ->
+                val next = when (loc.type.lowercase()) {
+                  "region" -> current.copy(country = "", region = loc.name, city = "", providerId = "")
+                  "city" -> current.copy(
+                    country = loc.countryCode.ifBlank { loc.name },
+                    region = "",
+                    city = loc.name,
+                    providerId = "",
+                  )
+                  else -> current.copy(
+                    country = loc.name.ifBlank { loc.countryCode },
+                    region = "",
+                    city = "",
+                    providerId = "",
+                  )
+                }
+                saveSettings(next) { ok ->
+                  if (ok) {
+                    notify(R.string.saved_apply_after_restart)
+                    tab = UrTab.CONNECT.ordinal
+                  }
+                }
+              },
+              onUseProvider = { provider ->
+                saveSettings(current.copy(providerId = provider.id)) { ok ->
+                  if (ok) {
+                    notify(R.string.saved_apply_after_restart)
+                    tab = UrTab.CONNECT.ordinal
+                  }
+                }
+              },
+              onAuto = {
+                saveSettings(current.copy(country = "", region = "", city = "", providerId = "")) { ok ->
+                  if (ok) tab = UrTab.CONNECT.ordinal
+                }
+              },
+            )
+          }
+        }
+        UrTab.APPS -> UrAppsTab(programs, actions, snackHost)
+        UrTab.SETTINGS -> {
+          val current = ports
+          if (current == null) {
+            UrLoadPanel(loadingPorts, ::loadPorts)
+          } else {
+            UrPortsTab(current, savingPorts, onInvalidPort = { notify(R.string.invalid_port) }) { payload ->
+              if (!savingPorts) {
+                savingPorts = true
+                actions.saveJsonData("$URNETWORK_API/ports", payload) { ok ->
+                  if (ok) ports = payload
+                  savingPorts = false
+                  notify(if (ok) R.string.saved_apply_after_restart else R.string.save_failed)
+                }
+              }
+            }
+          }
         }
       }
     }
+  }
+}
 
-    when (tab) {
-      0 -> UrnetworkLoginTab(state = state, actions = actions, snackHost = snackHost, onStateUpdated = { state = it })
-      1 -> UrnetworkSettingsTab(state = state, actions = actions, snackHost = snackHost, onStateUpdated = { state = it })
-      2 -> UrnetworkAppsTab(program = program, programs = programs, actions = actions, snackHost = snackHost)
-      3 -> UrnetworkLogsTab(actions = actions)
+private fun parseUrLocations(array: org.json.JSONArray?): List<UrLocation> {
+  if (array == null) return emptyList()
+  return (0 until array.length()).mapNotNull { index ->
+    val row = array.optJSONObject(index) ?: return@mapNotNull null
+    val id = row.optString("location_id").trim()
+    if (id.isBlank()) return@mapNotNull null
+    UrLocation(
+      id = id,
+      name = row.optString("name").trim().ifBlank { id },
+      countryCode = row.optString("country_code").trim(),
+      providerCount = row.optInt("provider_count", 0),
+      type = row.optString("location_type").trim(),
+    )
+  }
+}
+
+private fun parseUrProviders(array: org.json.JSONArray?): List<UrProvider> {
+  if (array == null) return emptyList()
+  return (0 until array.length()).mapNotNull { index ->
+    val id = array.optString(index).trim()
+    if (id.isBlank()) null else UrProvider(id)
+  }.distinctBy { it.id }
+}
+
+@Composable
+private fun UrLoadPanel(loading: Boolean, onRetry: () -> Unit) {
+  SettingsCard(
+    title = stringResource(if (loading) R.string.common_loading else R.string.load_failed),
+    body = if (loading) null else stringResource(R.string.urnetwork_load_hint),
+    icon = Icons.Outlined.Info,
+  ) {
+    if (loading) {
+      LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    } else {
+      FilledTonalButton(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
     }
   }
 }
 
 @Composable
-private fun UrnetworkLoginTab(
-  state: UrnetworkState,
+private fun UrConnectTab(
+  settings: UrSettings,
+  enabled: Boolean,
+  running: Boolean,
+  busy: Boolean,
+  signIn: UrSignInForm,
+  onToggle: (Boolean) -> Unit,
+  onOpenLocations: () -> Unit,
+  onSave: (UrSettings, (Boolean) -> Unit) -> Unit,
+  onAuthorized: () -> Unit,
   actions: ZdtdActions,
-  snackHost: SnackbarHostState,
-  onStateUpdated: (UrnetworkState) -> Unit,
+  notify: (Int) -> Unit,
 ) {
-  val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-  var emailText by remember { mutableStateOf("") }
-  var codeText by remember { mutableStateOf("") }
-  var sendingCode by remember { mutableStateOf(false) }
-  var verifyingCode by remember { mutableStateOf(false) }
-  var codeSent by remember { mutableStateOf(false) }
-
-  fun showSnack(msg: String) {
-    scope.launch { snackHost.showSnackbar(msg) }
+  val location = listOf(settings.country, settings.region, settings.city)
+    .filter { it.isNotBlank() }.joinToString(" · ")
+  val provider = settings.providerId.takeIf { it.isNotBlank() }?.let {
+    stringResource(R.string.urnetwork_provider_summary, it)
   }
+  val exit = listOfNotNull(location.takeIf { it.isNotBlank() }, provider).joinToString("\n")
 
-  Card(
-    shape = RoundedCornerShape(12.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+  Column(
+    modifier = Modifier.animateContentSize(),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    Column(
+    UrConnectHero(
+      enabled = enabled,
+      authorized = settings.authorized,
+      running = running,
+      busy = busy,
+      onClick = { onToggle(!enabled) },
+    )
+
+    if (!settings.authorized) {
+      UrSignInCard(signIn, actions, notify, onAuthorized)
+    } else {
+      SettingsCard(
+        title = stringResource(R.string.urnetwork_exit_title),
+        body = exit.ifBlank { stringResource(R.string.urnetwork_picker_auto) },
+        icon = Icons.Outlined.Public,
+        trailing = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+        onClick = onOpenLocations,
+      )
+      SettingsSwitchCard(
+        title = stringResource(R.string.urnetwork_share_enabled_label),
+        body = stringResource(R.string.urnetwork_share_hint),
+        icon = Icons.Outlined.Router,
+        checked = settings.shareEnabled,
+        enabled = !busy,
+        onCheckedChange = { next -> onSave(settings.copy(shareEnabled = next)) {} },
+      )
+    }
+  }
+}
+
+@Composable
+private fun UrConnectHero(
+  enabled: Boolean,
+  authorized: Boolean,
+  running: Boolean,
+  busy: Boolean,
+  onClick: () -> Unit,
+) {
+  val active = enabled && authorized
+  val accent = if (active) UrBlue else MaterialTheme.colorScheme.outline
+  val transition = rememberInfiniteTransition(label = "urnetwork_connect_pulse")
+  val pulse by transition.animateFloat(
+    initialValue = 0.88f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+    label = "urnetwork_connect_pulse_value",
+  )
+  val rotation by transition.animateFloat(
+    initialValue = 0f,
+    targetValue = 360f,
+    animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Restart),
+    label = "urnetwork_connect_rotation",
+  )
+  val status = when {
+    !authorized -> stringResource(R.string.urnetwork_status_sign_in_required)
+    enabled && running -> stringResource(R.string.urnetwork_status_connected)
+    enabled -> stringResource(R.string.urnetwork_status_connecting)
+    else -> stringResource(R.string.urnetwork_status_disconnected)
+  }
+  val label = stringResource(
+    if (enabled) R.string.urnetwork_disconnect_button else R.string.urnetwork_connect_button,
+  )
+
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Box(
       modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+        .size(232.dp)
+        .clickable(enabled = !busy) { onClick() },
+      contentAlignment = Alignment.Center,
     ) {
-      Text(
-        text = stringResource(R.string.urnetwork_login_title),
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-      )
-      Text(
-        text = stringResource(R.string.urnetwork_login_desc),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-
-      if (state.authorized) {
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = MaterialTheme.colorScheme.primaryContainer,
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = stringResource(R.string.urnetwork_logged_in),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-              )
-              Text(
-                text = stringResource(R.string.urnetwork_jwt_set),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-        }
-      } else {
-        OutlinedTextField(
-          value = emailText,
-          onValueChange = { emailText = it },
-          label = { Text(stringResource(R.string.urnetwork_email_label)) },
-          singleLine = true,
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-          modifier = Modifier.fillMaxWidth(),
+      Canvas(Modifier.matchParentSize()) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension / 2f
+        drawCircle(color = accent.copy(alpha = 0.07f), radius = radius)
+        drawCircle(
+          color = accent.copy(alpha = 0.38f),
+          radius = radius * pulse,
+          style = Stroke(width = 2.dp.toPx()),
         )
-
-        Button(
-          onClick = {
-            sendingCode = true
-            val payload = JSONObject().put("email", emailText.trim())
-            actions.postJsonData("/api/programs/urnetwork/auth/send-code", payload) { ok ->
-              sendingCode = false
-              if (ok) {
-                codeSent = true
-                showSnack(context.getString(R.string.urnetwork_code_sent))
-              } else {
-                showSnack(context.getString(R.string.urnetwork_send_code_failed))
-              }
-            }
-          },
-          enabled = !sendingCode && emailText.trim().isNotEmpty(),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          if (sendingCode) {
-            CircularProgressIndicator(
-              modifier = Modifier.size(20.dp),
-              strokeWidth = 2.dp,
-              color = MaterialTheme.colorScheme.onPrimary,
-            )
-          } else {
-            Text(stringResource(R.string.urnetwork_send_code_button))
-          }
-        }
-
-        if (codeSent) {
-          OutlinedTextField(
-            value = codeText,
-            onValueChange = { codeText = it },
-            label = { Text(stringResource(R.string.urnetwork_code_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
+        for (index in 0 until 24) {
+          val angle = (index * 15f + rotation) * (PI / 180f).toFloat()
+          val dotRadius = radius * 0.84f
+          val dotColor = if (active && index % 3 == 0) UrPink else accent.copy(alpha = 0.42f)
+          drawCircle(
+            color = dotColor,
+            radius = (if (index % 3 == 0) 3.5f else 2f).dp.toPx(),
+            center = Offset(
+              center.x + cos(angle) * dotRadius,
+              center.y + sin(angle) * dotRadius,
+            ),
           )
+        }
+      }
+      Surface(
+        modifier = Modifier.size(142.dp),
+        shape = CircleShape,
+        color = if (active) UrBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(2.dp, accent.copy(alpha = 0.75f)),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxSize(),
+          verticalArrangement = Arrangement.Center,
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.PowerSettingsNew,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(36.dp),
+          )
+          Spacer(Modifier.height(8.dp))
+          Text(label, color = accent, fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+    AnimatedContent(targetState = status, label = "urnetwork_status") { text ->
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Surface(
+          modifier = Modifier.size(10.dp),
+          shape = CircleShape,
+          color = if (active && running) UrGreen else accent,
+        ) {}
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+      }
+    }
+    if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(0.6f))
+  }
+}
 
+@Composable
+private fun UrSignInCard(
+  form: UrSignInForm,
+  actions: ZdtdActions,
+  notify: (Int) -> Unit,
+  onAuthorized: () -> Unit,
+) {
+  SettingsCard(
+    title = stringResource(R.string.urnetwork_login_title),
+    body = stringResource(
+      if (form.sentTo == null) R.string.urnetwork_login_desc else R.string.urnetwork_setup_code_body,
+    ),
+    icon = Icons.Outlined.Email,
+  ) {
+    fun sendCode(emailAddress: String) {
+      if (form.busy) return
+      form.busy = true
+      actions.postJsonData(
+        "$URNETWORK_API/auth/send-code",
+        JSONObject().put("email", emailAddress),
+      ) { ok ->
+        form.busy = false
+        if (ok) {
+          form.sentTo = emailAddress
+          form.code = ""
+        }
+        notify(if (ok) R.string.urnetwork_code_sent else R.string.urnetwork_send_code_failed)
+      }
+    }
+
+    AnimatedContent(targetState = form.sentTo, label = "urnetwork_sign_in_step") { sentTo ->
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (sentTo == null) {
+          UrField(form.email, { form.email = it }, R.string.urnetwork_email_label, form.busy, KeyboardType.Email)
+          Button(
+            onClick = { if (form.sentTo == null) sendCode(form.email.trim()) },
+            enabled = !form.busy && form.email.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+          ) { Text(stringResource(R.string.urnetwork_send_code_button)) }
+        } else {
+          Text(sentTo, style = MaterialTheme.typography.bodyMedium)
+          UrField(form.code, { form.code = it }, R.string.urnetwork_code_label, form.busy, KeyboardType.Number)
           Button(
             onClick = {
-              verifyingCode = true
-              val payload = JSONObject().put("email", emailText.trim()).put("code", codeText.trim())
-              actions.postJsonData("/api/programs/urnetwork/auth/verify-code", payload) { ok ->
-                verifyingCode = false
-                if (ok) {
-                  onStateUpdated(state.copy(authorized = true))
-                  emailText = ""
-                  codeText = ""
-                  codeSent = false
-                  showSnack(context.getString(R.string.urnetwork_login_success))
-                } else {
-                  showSnack(context.getString(R.string.urnetwork_verify_failed))
+              if (!form.busy && form.sentTo == sentTo) {
+                form.busy = true
+                actions.postJsonData(
+                  "$URNETWORK_API/auth/verify-code",
+                  JSONObject().put("email", sentTo).put("code", form.code.trim()),
+                ) { ok ->
+                  form.busy = false
+                  if (ok) {
+                    form.email = ""
+                    form.sentTo = null
+                    form.code = ""
+                    onAuthorized()
+                  }
+                  notify(if (ok) R.string.urnetwork_login_success else R.string.urnetwork_verify_failed)
                 }
               }
             },
-            enabled = !verifyingCode && codeText.trim().isNotEmpty(),
+            enabled = !form.busy && form.code.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
+          ) { Text(stringResource(R.string.urnetwork_verify_button)) }
+          TextButton(
+            onClick = { if (form.sentTo == sentTo) sendCode(sentTo) },
+            enabled = !form.busy,
+          ) { Text(stringResource(R.string.urnetwork_setup_code_resend)) }
+          TextButton(
+            onClick = {
+              form.sentTo = null
+              form.code = ""
+            },
+            enabled = !form.busy,
+          ) { Text(stringResource(R.string.urnetwork_change_email)) }
+        }
+      }
+    }
+    AnimatedVisibility(visible = form.busy) {
+      LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+  }
+}
+
+@Composable
+private fun UrLocationsTab(
+  settings: UrSettings,
+  locations: List<UrLocation>,
+  providers: List<UrProvider>,
+  loading: Boolean,
+  errorText: String?,
+  expandedLocation: String?,
+  busy: Boolean,
+  onSearch: (String?) -> Unit,
+  onExpand: (String) -> Unit,
+  onUseLocation: (UrLocation) -> Unit,
+  onUseProvider: (UrProvider) -> Unit,
+  onAuto: () -> Unit,
+) {
+  var query by rememberSaveable { mutableStateOf("") }
+  val selectedId = listOf(settings.country, settings.region, settings.city)
+    .filter { it.isNotBlank() }.joinToString(" · ").lowercase()
+
+  LaunchedEffect(query) {
+    delay(if (query.isBlank()) 0L else 250L)
+    onSearch(query)
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    OutlinedTextField(
+      value = query,
+      onValueChange = { query = it },
+      label = { Text(stringResource(R.string.urnetwork_locations_search)) },
+      leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+      singleLine = true,
+      modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedButton(onClick = onAuto, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+      Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+      Spacer(Modifier.size(8.dp))
+      Text(stringResource(R.string.urnetwork_picker_auto))
+    }
+    AnimatedVisibility(visible = loading) {
+      LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+    errorText?.takeIf { it.isNotBlank() }?.let { error ->
+      SettingsCard(
+        title = stringResource(R.string.load_failed),
+        body = error,
+        icon = Icons.Outlined.CloudOff,
+      ) {
+        FilledTonalButton(onClick = { onSearch(query) }) {
+          Text(stringResource(R.string.common_retry))
+        }
+      }
+    }
+    if (!loading && errorText.isNullOrBlank() && locations.isEmpty()) {
+      EmptyStateCard(
+        title = stringResource(R.string.urnetwork_picker_empty),
+        hint = stringResource(R.string.urnetwork_locations_hint),
+        icon = Icons.Outlined.Public,
+      )
+    }
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(max = 520.dp)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      locations.forEach { location ->
+        val isSelected = location.name.lowercase() == selectedId ||
+          settings.providerId.equals(location.id, ignoreCase = true)
+        val expanded = expandedLocation == location.id
+        Card(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !busy) { onExpand(location.id) },
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+          border = BorderStroke(1.dp, if (isSelected) UrBlue.copy(alpha = 0.5f) else Color.Transparent),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            if (verifyingCode) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary,
+            Surface(
+              modifier = Modifier.size(36.dp),
+              shape = CircleShape,
+              color = UrBlue.copy(alpha = 0.16f),
+              contentColor = UrBlue,
+            ) {
+              Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+              }
+            }
+            Column(Modifier.weight(1f)) {
+              Text(
+                location.name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
-            } else {
-              Text(stringResource(R.string.urnetwork_verify_button))
+              val subtitle = listOfNotNull(
+                location.countryCode.takeIf { it.isNotBlank() },
+                if (location.providerCount > 0) stringResource(R.string.urnetwork_provider_count, location.providerCount) else null,
+              ).joinToString(" · ")
+              if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            }
+            if (isSelected) Icon(Icons.Filled.Check, contentDescription = null, tint = UrBlue)
+          }
+          AnimatedVisibility(visible = expanded) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                stringResource(R.string.urnetwork_picker_provider_section),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              providers.forEachIndexed { index, provider ->
+                val providerSelected = settings.providerId.equals(provider.id, ignoreCase = true)
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !busy) { onUseProvider(provider) }
+                    .padding(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    stringResource(R.string.urnetwork_provider_item, index + 1),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(provider.id.take(8), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  if (providerSelected) Icon(Icons.Filled.Check, contentDescription = null, tint = UrBlue)
+                }
+              }
+              if (providers.isEmpty()) {
+                Text(
+                  stringResource(R.string.urnetwork_providers_empty),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              FilledTonalButton(
+                onClick = { onUseLocation(location) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+              ) { Text(stringResource(R.string.urnetwork_use_exit)) }
             }
           }
         }
@@ -304,331 +805,112 @@ private fun UrnetworkLoginTab(
 }
 
 @Composable
-private fun UrnetworkSettingsTab(
-  state: UrnetworkState,
-  actions: ZdtdActions,
-  snackHost: SnackbarHostState,
-  onStateUpdated: (UrnetworkState) -> Unit,
-) {
-  val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-
-  var countryText by rememberSaveable(state.country) { mutableStateOf(state.country) }
-  var regionText by rememberSaveable(state.region) { mutableStateOf(state.region) }
-  var cityText by rememberSaveable(state.city) { mutableStateOf(state.city) }
-  var providerIdText by rememberSaveable(state.providerId) { mutableStateOf(state.providerId) }
-  var shareEnabled by rememberSaveable(state.shareEnabled) { mutableStateOf(state.shareEnabled) }
-
-  var proxyPortText by rememberSaveable(state.proxyPort) { mutableStateOf(state.proxyPort.toString()) }
-  var providerPortText by rememberSaveable(state.providerPort) { mutableStateOf(state.providerPort.toString()) }
-  var providerStatusEnabled by rememberSaveable(state.providerStatusEnabled) { mutableStateOf(state.providerStatusEnabled) }
-  var t2sPortText by rememberSaveable(state.t2sPort) { mutableStateOf(state.t2sPort.toString()) }
-  var ifaceMobileText by rememberSaveable(state.ifaceMobile) { mutableStateOf(state.ifaceMobile) }
-  var ifaceWifiText by rememberSaveable(state.ifaceWifi) { mutableStateOf(state.ifaceWifi) }
-
-  fun showSnack(msg: String) {
-    scope.launch { snackHost.showSnackbar(msg) }
-  }
-
-  fun saveSetting() {
-    val payload = JSONObject()
-      .put("country", countryText.trim())
-      .put("region", regionText.trim())
-      .put("city", cityText.trim())
-      .put("provider_id", providerIdText.trim())
-      .put("share_enabled", shareEnabled)
-    actions.saveJsonData("/api/programs/urnetwork/setting", payload) { ok ->
-      if (ok) {
-        onStateUpdated(
-          state.copy(
-            country = countryText.trim(),
-            region = regionText.trim(),
-            city = cityText.trim(),
-            providerId = providerIdText.trim(),
-            shareEnabled = shareEnabled,
-          )
-        )
-        showSnack(context.getString(R.string.saved))
-      } else {
-        showSnack(context.getString(R.string.save_failed))
-      }
-    }
-  }
-
-  fun savePorts() {
-    val parsedProxy = proxyPortText.trim().toIntOrNull()
-    val parsedT2s = t2sPortText.trim().toIntOrNull()
-    val parsedStatus = if (providerStatusEnabled) providerPortText.trim().toIntOrNull() else state.providerPort
-    if (parsedProxy == null || parsedProxy !in 1..65535 || parsedT2s == null || parsedT2s !in 1..65535 ||
-      parsedStatus == null || (providerStatusEnabled && (parsedStatus !in 1024..65535 || parsedStatus == parsedProxy || parsedStatus == parsedT2s))
-    ) {
-      showSnack(context.getString(R.string.invalid_port))
-      return
-    }
-    val payload = JSONObject()
-      .put("proxy_port", parsedProxy)
-      .put("provider_port", parsedStatus)
-      .put("provider_status_enabled", providerStatusEnabled)
-      .put("t2s_port", parsedT2s)
-      .put("iface_mobile", ifaceMobileText.trim())
-      .put("iface_wifi", ifaceWifiText.trim())
-    actions.saveJsonData("/api/programs/urnetwork/ports", payload) { ok ->
-      if (ok) {
-        onStateUpdated(
-          state.copy(
-            proxyPort = parsedProxy,
-            providerPort = parsedStatus,
-            providerStatusEnabled = providerStatusEnabled,
-            t2sPort = parsedT2s,
-            ifaceMobile = ifaceMobileText.trim(),
-            ifaceWifi = ifaceWifiText.trim(),
-          )
-        )
-        showSnack(context.getString(R.string.saved))
-      } else {
-        showSnack(context.getString(R.string.save_failed))
-      }
-    }
-  }
-
-  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    Card(
-      shape = RoundedCornerShape(12.dp),
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Text(
-          text = stringResource(R.string.urnetwork_location_title),
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-        )
-        OutlinedTextField(
-          value = countryText,
-          onValueChange = { countryText = it },
-          label = { Text(stringResource(R.string.urnetwork_country_label)) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = regionText,
-          onValueChange = { regionText = it },
-          label = { Text(stringResource(R.string.urnetwork_region_label)) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = cityText,
-          onValueChange = { cityText = it },
-          label = { Text(stringResource(R.string.urnetwork_city_label)) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = providerIdText,
-          onValueChange = { providerIdText = it },
-          label = { Text(stringResource(R.string.urnetwork_provider_id_label)) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-          onClick = { saveSetting() },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text(stringResource(R.string.common_save))
-        }
-      }
-    }
-
-    Card(
-      shape = RoundedCornerShape(12.dp),
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Text(
-          text = stringResource(R.string.urnetwork_share_title),
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(stringResource(R.string.urnetwork_share_enabled_label))
-          Switch(checked = shareEnabled, onCheckedChange = { shareEnabled = it })
-        }
-        Button(
-          onClick = { saveSetting() },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text(stringResource(R.string.common_save))
-        }
-      }
-    }
-
-    Card(
-      shape = RoundedCornerShape(12.dp),
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Text(
-          text = stringResource(R.string.urnetwork_ports_title),
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-        )
-        OutlinedTextField(
-          value = proxyPortText,
-          onValueChange = { proxyPortText = it },
-          label = { Text(stringResource(R.string.urnetwork_proxy_port_label)) },
-          singleLine = true,
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = t2sPortText,
-          onValueChange = { t2sPortText = it },
-          label = { Text(stringResource(R.string.urnetwork_t2s_port_label)) },
-          singleLine = true,
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          modifier = Modifier.fillMaxWidth(),
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(stringResource(R.string.urnetwork_provider_status_enabled))
-          Switch(checked = providerStatusEnabled, onCheckedChange = { providerStatusEnabled = it })
-        }
-        if (providerStatusEnabled) {
-          OutlinedTextField(
-            value = providerPortText,
-            onValueChange = { providerPortText = it },
-            label = { Text(stringResource(R.string.urnetwork_provider_status_port)) },
-            supportingText = { Text(stringResource(R.string.urnetwork_provider_status_hint)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-          )
-        }
-        OutlinedTextField(
-          value = ifaceMobileText,
-          onValueChange = { ifaceMobileText = it },
-          label = { Text(stringResource(R.string.urnetwork_iface_mobile_label)) },
-          placeholder = { Text("auto") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = ifaceWifiText,
-          onValueChange = { ifaceWifiText = it },
-          label = { Text(stringResource(R.string.urnetwork_iface_wifi_label)) },
-          placeholder = { Text("auto") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-          onClick = { savePorts() },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text(stringResource(R.string.common_save))
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun UrnetworkAppsTab(
-  program: ApiModels.Program,
+private fun UrAppsTab(
   programs: List<ApiModels.Program>,
   actions: ZdtdActions,
   snackHost: SnackbarHostState,
 ) {
   val context = LocalContext.current
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    // t2s panel button
-    Card(
-      shape = RoundedCornerShape(12.dp),
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = stringResource(R.string.app_picker_t2s_panel_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-          )
-          Text(
-            text = stringResource(R.string.app_picker_t2s_panel_desc),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        FilledTonalButton(
-          onClick = {
-            context.startActivity(
-              Intent(context, T2sPanelActivity::class.java)
-                .putExtra(T2sPanelActivity.EXTRA_SCOPE, "program/urnetwork")
-                .putExtra(T2sPanelActivity.EXTRA_TITLE, "urnetwork")
-            )
-          },
-        ) {
-          Text(stringResource(R.string.action_open))
-        }
-      }
-    }
-
-    NfqwsAppListsSection(
-      pfx = "/api/programs/urnetwork",
-      actions = actions,
-      snackHost = snackHost,
-      programs = programs,
+    SettingsCard(
+      title = stringResource(R.string.app_picker_t2s_panel_title),
+      body = stringResource(R.string.app_picker_t2s_panel_desc),
+      icon = Icons.Outlined.Tune,
+      trailing = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+      onClick = {
+        context.startActivity(
+          Intent(context, T2sPanelActivity::class.java)
+            .putExtra(T2sPanelActivity.EXTRA_SCOPE, "program/urnetwork")
+            .putExtra(T2sPanelActivity.EXTRA_TITLE, "urnetwork"),
+        )
+      },
     )
+    NfqwsAppListsSection(pfx = URNETWORK_API, actions = actions, snackHost = snackHost, programs = programs)
   }
 }
 
 @Composable
-private fun UrnetworkLogsTab(actions: ZdtdActions) {
-  Card(
-    shape = RoundedCornerShape(12.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+private fun UrPortsTab(
+  ports: JSONObject,
+  saving: Boolean,
+  onInvalidPort: () -> Unit,
+  onSave: (JSONObject) -> Unit,
+) {
+  val proxyPort = ports.optInt("proxy_port", 19090)
+  val t2sPort = ports.optInt("t2s_port", 19092)
+  val providerPort = ports.optInt("provider_port", 19091)
+  val statusEnabled = ports.optBoolean("provider_status_enabled")
+  val ifaceMobile = ports.optString("iface_mobile", "auto")
+  val ifaceWifi = ports.optString("iface_wifi", "auto")
+  var proxyText by rememberSaveable(proxyPort) { mutableStateOf(proxyPort.toString()) }
+  var t2sText by rememberSaveable(t2sPort) { mutableStateOf(t2sPort.toString()) }
+  var providerText by rememberSaveable(providerPort) { mutableStateOf(providerPort.toString()) }
+  var status by rememberSaveable(statusEnabled) { mutableStateOf(statusEnabled) }
+  var mobile by rememberSaveable(ifaceMobile) { mutableStateOf(ifaceMobile) }
+  var wifi by rememberSaveable(ifaceWifi) { mutableStateOf(ifaceWifi) }
+
+  fun save() {
+    val proxy = proxyText.trim().toIntOrNull()
+    val t2s = t2sText.trim().toIntOrNull()
+    val provider = if (status) providerText.trim().toIntOrNull() else providerPort
+    if (proxy == null || proxy !in 1..65535 || t2s == null || t2s !in 1..65535 || proxy == t2s ||
+      provider == null || (status && (provider !in 1024..65535 || provider == proxy || provider == t2s))
     ) {
-      Text(
-        text = stringResource(R.string.tab_logs),
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-      )
-      Text("/data/adb/modules/ZDT-D/working_folder/urnetwork/log/proxy-socks.log", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.70f))
-      Text("/data/adb/modules/ZDT-D/working_folder/urnetwork/log/provider.log", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.70f))
-      Text("/data/adb/modules/ZDT-D/working_folder/urnetwork/log/t2s.log", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.70f))
+      onInvalidPort()
+      return
+    }
+    onSave(
+      JSONObject()
+        .put("proxy_port", proxy)
+        .put("t2s_port", t2s)
+        .put("provider_port", provider)
+        .put("provider_status_enabled", status)
+        .put("iface_mobile", mobile.trim())
+        .put("iface_wifi", wifi.trim()),
+    )
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    SettingsCategoryHeader(stringResource(R.string.urnetwork_settings_advanced))
+    SettingsCard(title = stringResource(R.string.urnetwork_ports_title), icon = Icons.Outlined.Tune) {
+      UrField(proxyText, { proxyText = it }, R.string.urnetwork_proxy_port_label, saving, KeyboardType.Number)
+      UrField(t2sText, { t2sText = it }, R.string.urnetwork_t2s_port_label, saving, KeyboardType.Number)
+    }
+    SettingsCard(title = stringResource(R.string.urnetwork_interfaces_title), icon = Icons.Outlined.Wifi) {
+      UrField(mobile, { mobile = it }, R.string.urnetwork_iface_mobile_label, saving)
+      UrField(wifi, { wifi = it }, R.string.urnetwork_iface_wifi_label, saving)
+    }
+    SettingsCard(
+      title = stringResource(R.string.urnetwork_provider_status_enabled),
+      body = stringResource(R.string.urnetwork_provider_status_hint),
+      icon = Icons.Outlined.Info,
+      trailing = { Switch(checked = status, enabled = !saving, onCheckedChange = { status = it }) },
+    ) {
+      AnimatedVisibility(visible = status) {
+        UrField(providerText, { providerText = it }, R.string.urnetwork_provider_status_port, saving, KeyboardType.Number)
+      }
+    }
+    Button(onClick = ::save, enabled = !saving, modifier = Modifier.align(Alignment.End)) {
+      Text(stringResource(R.string.common_save))
     }
   }
+}
+
+@Composable
+private fun UrField(
+  value: String,
+  onValueChange: (String) -> Unit,
+  label: Int,
+  busy: Boolean,
+  keyboard: KeyboardType = KeyboardType.Text,
+) {
+  OutlinedTextField(
+    value = value,
+    onValueChange = onValueChange,
+    label = { Text(stringResource(label)) },
+    enabled = !busy,
+    singleLine = true,
+    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+    modifier = Modifier.fillMaxWidth(),
+  )
 }

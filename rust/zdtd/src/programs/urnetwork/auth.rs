@@ -12,7 +12,7 @@ use std::{
 
 use super::model::URNETWORK_ROOT;
 
-const AUTH_ORIGIN: &str = "https://api.bringyour.com";
+pub(super) const AUTH_ORIGIN: &str = "https://api.bringyour.com";
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 

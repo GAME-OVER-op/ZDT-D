@@ -58,10 +58,10 @@ fn authorized_request(method: &str, path: &str, payload: Option<Value>) -> Resul
         .bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, "application/json");
     if let Some(body) = payload {
-        request = request.json(&body);
+        request = request.body(body.to_string());
     }
 
-    let mut response = request.send()
+    let response = request.send()
         .map_err(|_| anyhow::anyhow!("URnetwork location service is unavailable"))?;
     if !response.status().is_success() {
         bail!("URnetwork location service returned HTTP {}", response.status());

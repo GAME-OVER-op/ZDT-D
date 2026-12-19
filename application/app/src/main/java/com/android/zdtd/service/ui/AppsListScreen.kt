@@ -101,9 +101,7 @@ fun AppsListScreen(
     }
   }
   val all = remember(programs, unavailableProgramIds) {
-    programs.filterNot { p ->
-      (p.id in unavailableProgramIds) || (p.id == "urnetwork" && !p.enabled)
-    }
+    programs.filterNot { p -> p.id in unavailableProgramIds }
   }
   val filtered = remember(all, q) {
     if (q.isBlank()) {

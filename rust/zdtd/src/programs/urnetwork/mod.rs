@@ -4,6 +4,7 @@ mod api_proxy;
 pub(crate) mod auth;
 pub(crate) mod locations;
 mod model;
+pub(crate) mod stats;
 mod process;
 mod runtime;
 mod settings;

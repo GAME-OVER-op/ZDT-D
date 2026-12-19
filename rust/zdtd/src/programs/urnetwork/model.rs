@@ -36,6 +36,14 @@ fn default_t2s_port() -> u16 {
     19092
 }
 
+fn default_max_memory() -> String {
+    "512mib".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct ActiveJson {
     pub(super) enabled: bool,
@@ -80,7 +88,7 @@ impl PortJson {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UrnetworkSetting {
     #[serde(default)]
     pub country: String,
@@ -96,4 +104,29 @@ pub struct UrnetworkSetting {
     /// Legacy configuration key; the provider status listener is local only.
     #[serde(default)]
     pub provider_addr: String,
+    /// Soft memory limit passed to the provider binary.
+    #[serde(default = "default_max_memory")]
+    pub max_memory: String,
+    /// Let other members register through this provider.
+    #[serde(default = "default_true")]
+    pub allow_client_registration: bool,
+    /// Disable the provider's port mapping.
+    #[serde(default)]
+    pub no_port_mapping: bool,
+}
+
+impl Default for UrnetworkSetting {
+    fn default() -> Self {
+        Self {
+            country: String::new(),
+            region: String::new(),
+            city: String::new(),
+            provider_id: String::new(),
+            share_enabled: false,
+            provider_addr: String::new(),
+            max_memory: default_max_memory(),
+            allow_client_registration: true,
+            no_port_mapping: false,
+        }
+    }
 }

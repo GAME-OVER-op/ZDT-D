@@ -68,6 +68,9 @@ private data class UrSettings(
   val city: String,
   val providerId: String,
   val shareEnabled: Boolean,
+  val maxMemory: String,
+  val allowRegistration: Boolean,
+  val noPortMapping: Boolean,
   private val providerAddr: String,
 ) {
   constructor(json: JSONObject) : this(
@@ -77,6 +80,13 @@ private data class UrSettings(
     city = json.optString("city"),
     providerId = json.optString("provider_id"),
     shareEnabled = json.optBoolean("share_enabled"),
+    maxMemory = json.optString("max_memory", "512mib").ifBlank { "512mib" },
+    allowRegistration = if (json.has("allow_client_registration")) {
+      json.optBoolean("allow_client_registration")
+    } else {
+      true
+    },
+    noPortMapping = json.optBoolean("no_port_mapping"),
     providerAddr = json.optString("provider_addr"),
   )
 
@@ -86,6 +96,9 @@ private data class UrSettings(
     .put("city", city)
     .put("provider_id", providerId)
     .put("share_enabled", shareEnabled)
+    .put("max_memory", maxMemory.trim().ifBlank { "512mib" })
+    .put("allow_client_registration", allowRegistration)
+    .put("no_port_mapping", noPortMapping)
     .put("provider_addr", providerAddr)
 }
 
@@ -97,7 +110,12 @@ private data class UrLocation(
   val type: String,
 )
 
-private data class UrProvider(val id: String)
+private data class UrProvider(
+  val id: String,
+  val speed: Int = 0,
+  val tier: Int = 0,
+  val country: String = "",
+)
 
 private class UrSignInForm {
   var email by mutableStateOf("")
@@ -121,6 +139,7 @@ internal fun UrnetworkSection(
   var settings by remember { mutableStateOf<UrSettings?>(null) }
   var ports by remember { mutableStateOf<JSONObject?>(null) }
   var statusCount by remember { mutableStateOf(0) }
+  var account by remember { mutableStateOf<JSONObject?>(null) }
   var loadingSettings by remember { mutableStateOf(true) }
   var loadingPorts by remember { mutableStateOf(true) }
   var savingSettings by remember { mutableStateOf(false) }
@@ -158,6 +177,12 @@ internal fun UrnetworkSection(
     }
   }
 
+  fun loadAccount() {
+    actions.loadJsonData("$URNETWORK_API/account") { obj ->
+      account = obj?.takeIf { it.optBoolean("ok") }
+    }
+  }
+
   fun loadLocations(search: String?) {
     locationsLoading = true
     locationsError = null
@@ -186,8 +211,8 @@ internal fun UrnetworkSection(
   fun loadProviders(locationId: String) {
     providers = emptyList()
     actions.postJsonResult(
-      "$URNETWORK_API/providers",
-      JSONObject().put("location_id", locationId).put("count", 20),
+      "$URNETWORK_API/providers/search",
+      JSONObject().put("location_id", locationId).put("count", 20).put("force_minimum", true),
     ) { obj ->
       providers = if (obj?.optBoolean("ok") == true) {
         parseUrProviders(obj.optJSONArray("providers"))
@@ -232,7 +257,20 @@ internal fun UrnetworkSection(
     }
   }
 
+  LaunchedEffect(tab) {
+    if (tab == UrTab.CONNECT.ordinal) {
+      loadAccount()
+      if (locations.isEmpty()) loadLocations(null)
+    }
+  }
+
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    EnabledCard(
+      title = stringResource(R.string.enabled_card_program_title),
+      checked = enabled,
+      onCheckedChange = ::setEnabled,
+    )
+
     StrategicProfileTabs(
       tabs = listOf(
         UrTab.CONNECT.ordinal to stringResource(R.string.urnetwork_tab_connect),
@@ -266,9 +304,10 @@ internal fun UrnetworkSection(
               settings = current,
               enabled = enabled,
               running = statusCount > 0,
+              account = account,
+              locations = locations,
               busy = toggling || savingSettings,
               signIn = signIn,
-              onToggle = ::setEnabled,
               onOpenLocations = { tab = UrTab.LOCATIONS.ordinal },
               onSave = ::saveSettings,
               onAuthorized = { settings = settings?.copy(authorized = true) },
@@ -337,18 +376,23 @@ internal fun UrnetworkSection(
         UrTab.APPS -> UrAppsTab(programs, actions, snackHost)
         UrTab.SETTINGS -> {
           val current = ports
-          if (current == null) {
-            UrLoadPanel(loadingPorts, ::loadPorts)
-          } else {
-            UrPortsTab(current, savingPorts, onInvalidPort = { notify(R.string.invalid_port) }) { payload ->
-              if (!savingPorts) {
-                savingPorts = true
-                actions.saveJsonData("$URNETWORK_API/ports", payload) { ok ->
-                  if (ok) ports = payload
-                  savingPorts = false
-                  notify(if (ok) R.string.saved_apply_after_restart else R.string.save_failed)
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (current == null) {
+              UrLoadPanel(loadingPorts, ::loadPorts)
+            } else {
+              UrPortsTab(current, savingPorts, onInvalidPort = { notify(R.string.invalid_port) }) { payload ->
+                if (!savingPorts) {
+                  savingPorts = true
+                  actions.saveJsonData("$URNETWORK_API/ports", payload) { ok ->
+                    if (ok) ports = payload
+                    savingPorts = false
+                    notify(if (ok) R.string.saved_apply_after_restart else R.string.save_failed)
+                  }
                 }
               }
+            }
+            settings?.let { currentSettings ->
+              UrTechnicalCard(currentSettings, savingSettings) { next -> saveSettings(next) }
             }
           }
         }
@@ -376,8 +420,18 @@ private fun parseUrLocations(array: org.json.JSONArray?): List<UrLocation> {
 private fun parseUrProviders(array: org.json.JSONArray?): List<UrProvider> {
   if (array == null) return emptyList()
   return (0 until array.length()).mapNotNull { index ->
-    val id = array.optString(index).trim()
-    if (id.isBlank()) null else UrProvider(id)
+    val row = array.optJSONObject(index) ?: return@mapNotNull null
+    val id = row.optString("id").trim().ifBlank { row.optString("client_id").trim() }
+    if (id.isBlank()) {
+      null
+    } else {
+      UrProvider(
+        id = id,
+        speed = row.optInt("speed", 0),
+        tier = row.optInt("tier", 0),
+        country = row.optString("country").trim(),
+      )
+    }
   }.distinctBy { it.id }
 }
 
@@ -401,9 +455,10 @@ private fun UrConnectTab(
   settings: UrSettings,
   enabled: Boolean,
   running: Boolean,
+  account: JSONObject?,
+  locations: List<UrLocation>,
   busy: Boolean,
   signIn: UrSignInForm,
-  onToggle: (Boolean) -> Unit,
   onOpenLocations: () -> Unit,
   onSave: (UrSettings, (Boolean) -> Unit) -> Unit,
   onAuthorized: () -> Unit,
@@ -411,7 +466,7 @@ private fun UrConnectTab(
   notify: (Int) -> Unit,
 ) {
   val location = listOf(settings.country, settings.region, settings.city)
-    .filter { it.isNotBlank() }.joinToString(" · ")
+    .filter { it.isNotBlank() }.joinToString(" \u00b7 ")
   val provider = settings.providerId.takeIf { it.isNotBlank() }?.let {
     stringResource(R.string.urnetwork_provider_summary, it)
   }
@@ -420,14 +475,14 @@ private fun UrConnectTab(
   Column(
     modifier = Modifier.animateContentSize(),
     verticalArrangement = Arrangement.spacedBy(10.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    UrConnectHero(
+    UrMiniMap(
       enabled = enabled,
       authorized = settings.authorized,
       running = running,
-      busy = busy,
-      onClick = { onToggle(!enabled) },
+      locations = locations,
+      selectedCountry = settings.country.ifBlank { settings.region }.ifBlank { settings.city },
+      onOpenLocations = onOpenLocations,
     )
 
     if (!settings.authorized) {
@@ -448,113 +503,121 @@ private fun UrConnectTab(
         enabled = !busy,
         onCheckedChange = { next -> onSave(settings.copy(shareEnabled = next)) {} },
       )
+      UrAccountCard(account)
     }
   }
 }
 
 @Composable
-private fun UrConnectHero(
+private fun UrMiniMap(
   enabled: Boolean,
   authorized: Boolean,
   running: Boolean,
-  busy: Boolean,
-  onClick: () -> Unit,
+  locations: List<UrLocation>,
+  selectedCountry: String,
+  onOpenLocations: () -> Unit,
 ) {
-  val active = enabled && authorized
+  val active = enabled && authorized && running
   val accent = if (active) UrBlue else MaterialTheme.colorScheme.outline
-  val transition = rememberInfiniteTransition(label = "urnetwork_connect_pulse")
-  val pulse by transition.animateFloat(
-    initialValue = 0.88f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-    label = "urnetwork_connect_pulse_value",
-  )
-  val rotation by transition.animateFloat(
-    initialValue = 0f,
-    targetValue = 360f,
-    animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Restart),
-    label = "urnetwork_connect_rotation",
-  )
-  val status = when {
-    !authorized -> stringResource(R.string.urnetwork_status_sign_in_required)
-    enabled && running -> stringResource(R.string.urnetwork_status_connected)
-    enabled -> stringResource(R.string.urnetwork_status_connecting)
-    else -> stringResource(R.string.urnetwork_status_disconnected)
-  }
-  val label = stringResource(
-    if (enabled) R.string.urnetwork_disconnect_button else R.string.urnetwork_connect_button,
-  )
+  val pulse by rememberInfiniteTransition(label = "urnetwork_map")
+    .animateFloat(0.9f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "urnetwork_map_pulse")
 
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
+  Card(
+    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenLocations),
+    shape = RoundedCornerShape(24.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
   ) {
-    Box(
-      modifier = Modifier
-        .size(232.dp)
-        .clickable(enabled = !busy) { onClick() },
-      contentAlignment = Alignment.Center,
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Canvas(Modifier.matchParentSize()) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = size.minDimension / 2f
-        drawCircle(color = accent.copy(alpha = 0.07f), radius = radius)
-        drawCircle(
-          color = accent.copy(alpha = 0.38f),
-          radius = radius * pulse,
-          style = Stroke(width = 2.dp.toPx()),
+      Text(
+        stringResource(R.string.urnetwork_mini_map_title),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+      )
+      Box(
+        modifier = Modifier.fillMaxWidth().height(168.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Canvas(Modifier.matchParentSize()) {
+          val center = Offset(size.width / 2f, size.height / 2f)
+          val radius = minOf(size.width, size.height) / 2f
+          drawCircle(accent.copy(alpha = 0.07f), radius = radius)
+          drawCircle(accent.copy(alpha = 0.45f), radius = radius * pulse, style = Stroke(2.dp.toPx()))
+          drawLine(
+            accent.copy(alpha = 0.22f),
+            Offset(center.x - radius, center.y),
+            Offset(center.x + radius, center.y),
+            strokeWidth = 1.dp.toPx(),
+          )
+          drawLine(
+            accent.copy(alpha = 0.22f),
+            Offset(center.x, center.y - radius),
+            Offset(center.x, center.y + radius),
+            strokeWidth = 1.dp.toPx(),
+          )
+          locations.take(40).forEachIndexed { index, location ->
+            val seed = (location.id.hashCode() and 0x7fffffff) % 360
+            val angle = seed.toFloat() * (PI / 180f).toFloat()
+            val ring = radius * (0.45f + ((index % 3) * 0.16f))
+            val dot = Offset(center.x + cos(angle) * ring, center.y + sin(angle) * ring * 0.8f)
+            val selected = selectedCountry.equals(location.name, ignoreCase = true) ||
+              selectedCountry.equals(location.countryCode, ignoreCase = true)
+            drawCircle(
+              color = if (selected) UrPink else accent.copy(alpha = 0.55f),
+              radius = (if (selected) 5f else 3f).dp.toPx(),
+              center = dot,
+            )
+          }
+        }
+      }
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(modifier = Modifier.size(10.dp), shape = CircleShape, color = if (active) UrGreen else accent) {}
+        Text(
+          stringResource(
+            when {
+              !authorized -> R.string.urnetwork_status_sign_in_required
+              enabled && running -> R.string.urnetwork_status_connected
+              enabled -> R.string.urnetwork_status_connecting
+              else -> R.string.urnetwork_status_disconnected
+            },
+          ),
+          style = MaterialTheme.typography.bodyMedium,
         )
-        for (index in 0 until 24) {
-          val angle = (index * 15f + rotation) * (PI / 180f).toFloat()
-          val dotRadius = radius * 0.84f
-          val dotColor = if (active && index % 3 == 0) UrPink else accent.copy(alpha = 0.42f)
-          drawCircle(
-            color = dotColor,
-            radius = (if (index % 3 == 0) 3.5f else 2f).dp.toPx(),
-            center = Offset(
-              center.x + cos(angle) * dotRadius,
-              center.y + sin(angle) * dotRadius,
-            ),
-          )
-        }
-      }
-      Surface(
-        modifier = Modifier.size(142.dp),
-        shape = CircleShape,
-        color = if (active) UrBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(2.dp, accent.copy(alpha = 0.75f)),
-      ) {
-        Column(
-          modifier = Modifier.fillMaxSize(),
-          verticalArrangement = Arrangement.Center,
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.PowerSettingsNew,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(36.dp),
-          )
-          Spacer(Modifier.height(8.dp))
-          Text(label, color = accent, fontWeight = FontWeight.Bold)
-        }
       }
     }
-    AnimatedContent(targetState = status, label = "urnetwork_status") { text ->
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Surface(
-          modifier = Modifier.size(10.dp),
-          shape = CircleShape,
-          color = if (active && running) UrGreen else accent,
-        ) {}
-        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-      }
+  }
+}
+
+@Composable
+private fun UrAccountCard(account: JSONObject?) {
+  val ranking = account?.optJSONObject("ranking")
+  val reliability = account?.optJSONObject("reliability")
+  val providers = account?.optJSONArray("providers")
+  SettingsCard(
+    title = stringResource(R.string.urnetwork_account_title),
+    body = account?.optString("network_name").takeUnless { it.isNullOrBlank() }
+      ?: stringResource(R.string.urnetwork_account_hint),
+    icon = Icons.Outlined.AccountCircle,
+  ) {
+    val netMib = ranking?.optDouble("net_mib_count", 0.0) ?: 0.0
+    val rank = ranking?.optInt("leaderboard_rank", 0) ?: 0
+    val mean = reliability?.optDouble("mean", 0.0) ?: 0.0
+    Text(
+      stringResource(R.string.urnetwork_account_stats, "%.1f".format(netMib), rank, "%.2f".format(mean)),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+    )
+    val count = providers?.length() ?: 0
+    if (count > 0) {
+      Text(
+        stringResource(R.string.urnetwork_account_providers, count),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+      )
     }
-    if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(0.6f))
   }
 }
 
@@ -893,6 +956,54 @@ private fun UrPortsTab(
     Button(onClick = ::save, enabled = !saving, modifier = Modifier.align(Alignment.End)) {
       Text(stringResource(R.string.common_save))
     }
+  }
+}
+
+@Composable
+private fun UrTechnicalCard(
+  settings: UrSettings,
+  busy: Boolean,
+  onSave: (UrSettings) -> Unit,
+) {
+  var memory by rememberSaveable(settings.maxMemory) { mutableStateOf(settings.maxMemory) }
+  var allowRegistration by rememberSaveable(settings.allowRegistration) { mutableStateOf(settings.allowRegistration) }
+  var noPortMapping by rememberSaveable(settings.noPortMapping) { mutableStateOf(settings.noPortMapping) }
+
+  SettingsCard(
+    title = stringResource(R.string.urnetwork_technical_title),
+    body = stringResource(R.string.urnetwork_technical_hint),
+    icon = Icons.Outlined.Build,
+  ) {
+    UrField(memory, { memory = it }, R.string.urnetwork_max_memory, busy)
+    SettingsSwitchCard(
+      title = stringResource(R.string.urnetwork_allow_registration),
+      body = stringResource(R.string.urnetwork_allow_registration_hint),
+      icon = Icons.Outlined.PersonAdd,
+      checked = allowRegistration,
+      enabled = !busy,
+      onCheckedChange = { allowRegistration = it },
+    )
+    SettingsSwitchCard(
+      title = stringResource(R.string.urnetwork_no_port_mapping),
+      body = stringResource(R.string.urnetwork_no_port_mapping_hint),
+      icon = Icons.Outlined.Block,
+      checked = noPortMapping,
+      enabled = !busy,
+      onCheckedChange = { noPortMapping = it },
+    )
+    Button(
+      onClick = {
+        onSave(
+          settings.copy(
+            maxMemory = memory.trim().ifBlank { "512mib" },
+            allowRegistration = allowRegistration,
+            noPortMapping = noPortMapping,
+          ),
+        )
+      },
+      enabled = !busy,
+      modifier = Modifier.align(Alignment.End),
+    ) { Text(stringResource(R.string.common_save)) }
   }
 }
 

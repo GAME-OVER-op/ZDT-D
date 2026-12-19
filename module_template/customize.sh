@@ -276,6 +276,17 @@ if [ "$ZDT_BIN_ARCH" = "arm64-v8a" ] && zdt_component_selected "urnetwork"; then
   fi
 fi
 
+# URnetwork keeps the same normalized working layout as the other tools:
+# config (settings), account (sign-in), profile/main, app lists and logs.
+if zdt_component_selected "urnetwork"; then
+  URNETWORK_WORKDIR="$MODDIR/working_folder/urnetwork"
+  mkdir -p "$URNETWORK_WORKDIR/config" "$URNETWORK_WORKDIR/account" \
+    "$URNETWORK_WORKDIR/profile/main" "$URNETWORK_WORKDIR/app/uid" \
+    "$URNETWORK_WORKDIR/app/out" "$URNETWORK_WORKDIR/log" 2>/dev/null \
+    || fail "Unable to create URnetwork working directories"
+  chmod 700 "$URNETWORK_WORKDIR/account" 2>/dev/null || true
+fi
+
 rm -rf "$BINDIR" 2>/dev/null || true
 mkdir -p "$BINDIR" 2>/dev/null || fail "Unable to create folder: $BINDIR"
 

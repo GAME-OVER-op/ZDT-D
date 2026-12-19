@@ -26,6 +26,26 @@ fn log_dir() -> std::path::PathBuf {
     Path::new(URNETWORK_ROOT).join("log")
 }
 
+/// Normalize the tool directory the same way the other ZDT-D tools do:
+/// settings/account/profile/app/log each have their own place. The canonical
+/// files stay at the root for compatibility with earlier builds.
+pub(crate) fn ensure_layout() -> Result<()> {
+    let root = Path::new(URNETWORK_ROOT);
+    ensure_dir(root)?;
+    ensure_dir(&root.join("config"))?;
+    ensure_dir(&root.join("account"))?;
+    ensure_dir(&root.join("profile/main"))?;
+    ensure_dir(&root.join("app/uid"))?;
+    ensure_dir(&root.join("app/out"))?;
+    ensure_dir(&log_dir())?;
+    for path in [APP_UID_USER, APP_UID_MOBILE, APP_UID_WIFI, APP_OUT_USER, APP_OUT_MOBILE, APP_OUT_WIFI] {
+        ensure_file_empty(Path::new(path))?;
+    }
+    // Runs the one-time migration from state/jwt into account/jwt.
+    let _ = auth::network_token();
+    Ok(())
+}
+
 pub fn is_installed() -> bool {
     Path::new(PROXY_SOCKS_BIN).is_file()
 }
@@ -82,6 +102,7 @@ pub fn start_if_enabled() -> Result<()> {
 }
 
 pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSettings) -> Result<()> {
+    ensure_layout()?;
     if !load_enabled() {
         info!("urnetwork disabled (active.json enabled=false) -> skip");
         return Ok(());
@@ -174,6 +195,7 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
                 spawn_provider(
                     &bin,
                     provider_status_port,
+                    &setting,
                     &log_dir().join("provider.log"),
                 )?;
             }

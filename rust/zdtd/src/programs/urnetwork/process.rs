@@ -6,6 +6,7 @@ use std::process::Command;
 use crate::common::process::{LogMode, spawn_detached_logged};
 
 use super::auth::state_dir;
+use super::model::UrnetworkSetting;
 
 pub(super) fn spawn_proxy_socks(
     bin: &Path,
@@ -52,6 +53,7 @@ pub(super) fn spawn_proxy_socks(
 pub(super) fn spawn_provider(
     bin: &Path,
     status_port: Option<u16>,
+    setting: &UrnetworkSetting,
     log_path: &Path,
 ) -> Result<u32> {
     let state = state_dir();
@@ -59,9 +61,19 @@ pub(super) fn spawn_provider(
     cmd.env("HOME", &state)
         .env("URNETWORK_STATE_DIR", &state)
         .current_dir(&state)
-        .arg("start")
-        .arg("--max-memory=512mib")
-        .arg("--allow-client-registration");
+        .arg("start");
+
+    let memory = setting.max_memory.trim().to_ascii_lowercase();
+    let memory_ok = !memory.is_empty()
+        && memory.bytes().take_while(|b| b.is_ascii_digit()).count() > 0
+        && memory.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'b' | b'k' | b'i' | b'm' | b'g'));
+    cmd.arg(format!("--max-memory={}", if memory_ok { memory.as_str() } else { "512mib" }));
+    if setting.allow_client_registration {
+        cmd.arg("--allow-client-registration");
+    }
+    if setting.no_port_mapping {
+        cmd.env("URNETWORK_PORT_MAPPING", "0");
+    }
     if let Some(port) = status_port {
         cmd.arg(format!("--port={port}"));
     }

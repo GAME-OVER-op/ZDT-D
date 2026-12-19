@@ -39,6 +39,16 @@ struct ProviderRequest {
     count: u16,
 }
 
+#[derive(Deserialize)]
+struct DiscoverProvidersRequest {
+    #[serde(default)]
+    location_id: String,
+    #[serde(default = "default_provider_count")]
+    count: u16,
+    #[serde(default)]
+    force_minimum: bool,
+}
+
 pub(in crate::api) fn handle(
     stream: TcpStream,
     method: &str,
@@ -103,6 +113,9 @@ pub(in crate::api) fn handle(
                 "provider_id": setting.provider_id,
                 "share_enabled": setting.share_enabled,
                 "provider_addr": setting.provider_addr,
+                "max_memory": setting.max_memory,
+                "allow_client_registration": setting.allow_client_registration,
+                "no_port_mapping": setting.no_port_mapping,
             }))
         }
         ("PUT", ["api", "programs", "urnetwork", "setting"]) => {
@@ -255,6 +268,30 @@ pub(in crate::api) fn handle(
                 Ok(json!({"ok": true, "providers": providers}))
             })();
             match result {
+                Ok(value) => write_json(stream, 200, value),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
+        ("POST", ["api", "programs", "urnetwork", "providers", "search"]) => {
+            let result = (|| -> Result<serde_json::Value> {
+                let req: DiscoverProvidersRequest = serde_json::from_slice(body)
+                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                let location = req.location_id.trim();
+                let providers = crate::programs::urnetwork::locations::find_providers2(
+                    if location.is_empty() { None } else { Some(location) },
+                    req.count,
+                    req.force_minimum,
+                )?;
+                Ok(json!({"ok": true, "providers": providers}))
+            })();
+            match result {
+                Ok(value) => write_json(stream, 200, value),
+                Err(e) => write_err(stream, e),
+            }
+        }
+        ("GET", ["api", "programs", "urnetwork", "account"]) => {
+            match crate::programs::urnetwork::stats::account_snapshot() {
                 Ok(value) => write_json(stream, 200, value),
                 Err(e) => write_err(stream, e),
             }

@@ -33,6 +33,12 @@ pub(crate) struct LocationUi {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ProviderUi {
     pub id: String,
+    #[serde(default)]
+    pub speed: i64,
+    #[serde(default)]
+    pub tier: i32,
+    #[serde(default)]
+    pub country: String,
 }
 
 fn clean(value: Option<&str>, limit: usize) -> String {
@@ -40,7 +46,7 @@ fn clean(value: Option<&str>, limit: usize) -> String {
         .replace('|', " ").chars().take(limit).collect()
 }
 
-fn authorized_request(method: &str, path: &str, payload: Option<Value>) -> Result<Value> {
+pub(super) fn authorized_request(method: &str, path: &str, payload: Option<Value>) -> Result<Value> {
     let token = network_token().context("URnetwork sign-in is required")?;
     let client = reqwest::blocking::Client::builder()
         .timeout(REQUEST_TIMEOUT)
@@ -158,8 +164,56 @@ pub(crate) fn find_providers(location_id: &str, count: u16) -> Result<Vec<Provid
     for id in ids {
         let id = clean(id.as_str(), 128);
         if !id.is_empty() {
-            out.push(ProviderUi { id });
+            out.push(ProviderUi {
+                id,
+                speed: 0,
+                tier: 0,
+                country: String::new(),
+            });
         }
+    }
+    Ok(out)
+}
+
+/// Provider discovery used when the network is restricted: ask the server for
+/// a minimum block of providers, ranked by quality, including fallbacks from a
+/// city to its region and country. An empty location means "best available".
+pub(crate) fn find_providers2(
+    location_id: Option<&str>,
+    count: u16,
+    force_minimum: bool,
+) -> Result<Vec<ProviderUi>> {
+    let spec = match location_id.and_then(|id| validate_location_id(id).ok()) {
+        Some(id) => json!({"location_id": id}),
+        None => json!({"best_available": true}),
+    };
+    let payload = json!({
+        "specs": {"specs": [spec]},
+        "count": count.clamp(1, MAX_PROVIDERS),
+        "force_count": false,
+        "force_minimum": force_minimum,
+        "rank_mode": "quality",
+    });
+    let value = authorized_request("POST", "/network/find-providers2", Some(payload))?;
+    let rows = value.get("providers").and_then(Value::as_array)
+        .context("unexpected URnetwork provider discovery response")?;
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(row) = row.as_object() else { continue };
+        let id = clean(row.get("client_id").and_then(Value::as_str), 128);
+        if id.is_empty() {
+            continue;
+        }
+        let location = row.get("location").and_then(Value::as_object);
+        out.push(ProviderUi {
+            id,
+            speed: row.get("estimated_bytes_per_second").and_then(Value::as_i64).unwrap_or(0),
+            tier: row.get("tier").and_then(Value::as_i64).unwrap_or(0) as i32,
+            country: location
+                .and_then(|l| l.get("country").and_then(Value::as_str))
+                .map(|v| clean(Some(v), 64))
+                .unwrap_or_default(),
+        });
     }
     Ok(out)
 }

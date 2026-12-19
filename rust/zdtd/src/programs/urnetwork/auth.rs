@@ -17,11 +17,38 @@ const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn state_dir() -> PathBuf {
+    Path::new(URNETWORK_ROOT).join("account")
+}
+
+fn legacy_state_dir() -> PathBuf {
     Path::new(URNETWORK_ROOT).join("state")
+}
+
+/// Move the account file from the old `state/` layout into `account/`.
+/// The legacy file is removed only after the private copy is in place.
+fn migrate_legacy_token(dir: &Path) {
+    let legacy = legacy_state_dir().join("jwt");
+    let target = dir.join("jwt");
+    if target.exists() || !legacy.is_file() {
+        return;
+    }
+    let Ok(meta) = fs::symlink_metadata(&legacy) else { return };
+    if meta.uid() != 0 || meta.mode() & 0o077 != 0 || meta.len() > MAX_RESPONSE_BYTES {
+        return;
+    }
+    DirBuilder::new().recursive(true).mode(0o700).create(dir).ok();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).ok();
+    if fs::copy(&legacy, &target).is_ok() {
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).ok();
+        let _ = fs::remove_file(&legacy);
+    } else {
+        let _ = fs::remove_file(&target);
+    }
 }
 
 pub(super) fn network_token() -> Option<String> {
     let dir = state_dir();
+    migrate_legacy_token(&dir);
     let path = dir.join("jwt");
     let dir_meta = fs::symlink_metadata(dir).ok()?;
     let token_meta = fs::symlink_metadata(&path).ok()?;

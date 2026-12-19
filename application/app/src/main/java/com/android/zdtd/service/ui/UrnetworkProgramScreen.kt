@@ -4,11 +4,9 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,7 +32,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import com.android.zdtd.service.worldmap.ui.dashboard.WorldLandData
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -49,9 +53,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 private const val URNETWORK_API = "/api/programs/urnetwork"
 
@@ -115,6 +116,8 @@ private data class UrProvider(
   val speed: Int = 0,
   val tier: Int = 0,
   val country: String = "",
+  val lat: Float = 0f,
+  val lon: Float = 0f,
 )
 
 private class UrSignInForm {
@@ -146,6 +149,7 @@ internal fun UrnetworkSection(
   var savingPorts by remember { mutableStateOf(false) }
   var locations by remember { mutableStateOf(emptyList<UrLocation>()) }
   var providers by remember { mutableStateOf(emptyList<UrProvider>()) }
+  var mapProviders by remember { mutableStateOf(emptyList<UrProvider>()) }
   var locationsLoading by remember { mutableStateOf(false) }
   var locationsError by remember { mutableStateOf<String?>(null) }
   var expandedLocation by remember { mutableStateOf<String?>(null) }
@@ -208,6 +212,19 @@ internal fun UrnetworkSection(
     }
   }
 
+  fun loadMapProviders() {
+    actions.postJsonResult(
+      "$URNETWORK_API/providers/search",
+      JSONObject().put("count", 30).put("force_minimum", true),
+    ) { obj ->
+      mapProviders = if (obj?.optBoolean("ok") == true) {
+        parseUrProviders(obj.optJSONArray("providers"))
+      } else {
+        emptyList()
+      }
+    }
+  }
+
   fun loadProviders(locationId: String) {
     providers = emptyList()
     actions.postJsonResult(
@@ -260,6 +277,7 @@ internal fun UrnetworkSection(
   LaunchedEffect(tab) {
     if (tab == UrTab.CONNECT.ordinal) {
       loadAccount()
+      loadMapProviders()
       if (locations.isEmpty()) loadLocations(null)
     }
   }
@@ -306,6 +324,7 @@ internal fun UrnetworkSection(
               running = statusCount > 0,
               account = account,
               locations = locations,
+              providers = mapProviders,
               busy = toggling || savingSettings,
               signIn = signIn,
               onOpenLocations = { tab = UrTab.LOCATIONS.ordinal },
@@ -430,6 +449,8 @@ private fun parseUrProviders(array: org.json.JSONArray?): List<UrProvider> {
         speed = row.optInt("speed", 0),
         tier = row.optInt("tier", 0),
         country = row.optString("country").trim(),
+        lat = row.optDouble("lat", 0.0).toFloat(),
+        lon = row.optDouble("lon", 0.0).toFloat(),
       )
     }
   }.distinctBy { it.id }
@@ -457,6 +478,7 @@ private fun UrConnectTab(
   running: Boolean,
   account: JSONObject?,
   locations: List<UrLocation>,
+  providers: List<UrProvider>,
   busy: Boolean,
   signIn: UrSignInForm,
   onOpenLocations: () -> Unit,
@@ -481,7 +503,9 @@ private fun UrConnectTab(
       authorized = settings.authorized,
       running = running,
       locations = locations,
+      providers = providers,
       selectedCountry = settings.country.ifBlank { settings.region }.ifBlank { settings.city },
+      selectedProviderId = settings.providerId,
       onOpenLocations = onOpenLocations,
     )
 
@@ -508,19 +532,122 @@ private fun UrConnectTab(
   }
 }
 
+private data class UrGlobePoint(val x: Float, val y: Float, val visible: Boolean)
+
+private fun urGlobeProject(
+  lonDeg: Float,
+  latDeg: Float,
+  rotLambdaDeg: Float,
+  rotPhiDeg: Float,
+  scale: Float,
+  center: Offset,
+): UrGlobePoint {
+  val lambda = (lonDeg + rotLambdaDeg) * (PI / 180f).toFloat()
+  val phi = latDeg * (PI / 180f).toFloat()
+  val deltaPhi = rotPhiDeg * (PI / 180f).toFloat()
+  val toward = cos(lambda) * cos(phi) * cos(deltaPhi) - sin(phi) * sin(deltaPhi)
+  val right = sin(lambda) * cos(phi)
+  val up = sin(phi) * cos(deltaPhi) + cos(lambda) * cos(phi) * sin(deltaPhi)
+  if (toward < 0f) {
+    val length = sqrt(right * right + up * up)
+    if (length < 1e-6f) return UrGlobePoint(center.x + scale, center.y, false)
+    return UrGlobePoint(
+      center.x + scale * right / length,
+      center.y - scale * up / length,
+      false,
+    )
+  }
+  return UrGlobePoint(center.x + scale * right, center.y - scale * up, true)
+}
+
+private fun countryCoordinates(code: String): Pair<Float, Float>? = when (code.trim().uppercase()) {
+  "US" -> 38f to -97f
+  "CA" -> 56f to -106f
+  "MX" -> 23f to -102f
+  "BR" -> -10f to -52f
+  "AR" -> -38f to -64f
+  "CL" -> -33f to -71f
+  "CO" -> 4f to -74f
+  "PE" -> -9f to -75f
+  "GB" -> 54f to -2f
+  "IE" -> 53f to -8f
+  "FR" -> 47f to 2f
+  "DE" -> 51f to 10f
+  "NL" -> 52f to 5f
+  "BE" -> 51f to 4f
+  "CH" -> 47f to 8f
+  "AT" -> 48f to 14f
+  "IT" -> 42f to 13f
+  "ES" -> 40f to -4f
+  "PT" -> 39f to -8f
+  "SE" -> 62f to 15f
+  "NO" -> 64f to 10f
+  "FI" -> 64f to 26f
+  "DK" -> 56f to 10f
+  "PL" -> 52f to 20f
+  "CZ" -> 50f to 15f
+  "RO" -> 46f to 25f
+  "HU" -> 47f to 19f
+  "GR" -> 39f to 22f
+  "TR" -> 39f to 35f
+  "UA" -> 49f to 32f
+  "RU" -> 61f to 90f
+  "IL" -> 31f to 35f
+  "AE" -> 24f to 54f
+  "SA" -> 24f to 45f
+  "EG" -> 27f to 30f
+  "ZA" -> -29f to 24f
+  "NG" -> 9f to 8f
+  "KE" -> 0f to 38f
+  "IN" -> 22f to 79f
+  "CN" -> 35f to 104f
+  "JP" -> 36f to 138f
+  "KR" -> 36f to 128f
+  "SG" -> 1f to 104f
+  "MY" -> 4f to 102f
+  "ID" -> -2f to 118f
+  "TH" -> 15f to 101f
+  "VN" -> 16f to 107f
+  "PH" -> 13f to 122f
+  "AU" -> -25f to 134f
+  "NZ" -> -41f to 174f
+  else -> null
+}
+
 @Composable
 private fun UrMiniMap(
   enabled: Boolean,
   authorized: Boolean,
   running: Boolean,
   locations: List<UrLocation>,
+  providers: List<UrProvider>,
   selectedCountry: String,
+  selectedProviderId: String,
   onOpenLocations: () -> Unit,
 ) {
   val active = enabled && authorized && running
   val accent = if (active) UrBlue else MaterialTheme.colorScheme.outline
-  val pulse by rememberInfiniteTransition(label = "urnetwork_map")
-    .animateFloat(0.9f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "urnetwork_map_pulse")
+  val selected = providers.firstOrNull { it.id.equals(selectedProviderId, ignoreCase = true) }
+  val focus = selected?.takeIf { it.lat != 0f || it.lon != 0f }?.let { it.lat to it.lon }
+    ?: locations.firstOrNull { location ->
+      selectedCountry.equals(location.name, ignoreCase = true) ||
+        selectedCountry.equals(location.countryCode, ignoreCase = true)
+    }?.let { countryCoordinates(it.countryCode) }
+    ?: (25f to -30f)
+  val targetLambda = -focus.second
+  val targetPhi = -focus.first
+
+  // Only a selection change moves the globe. There is no idle animation.
+  val lambda = remember { Animatable(targetLambda) }
+  val phi = remember { Animatable(targetPhi) }
+  LaunchedEffect(targetLambda, targetPhi) {
+    var to = targetLambda
+    while (to - lambda.value > 180f) to -= 360f
+    while (to - lambda.value < -180f) to += 360f
+    val spec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow)
+    launch { lambda.animateTo(to, spec) }
+    launch { phi.animateTo(targetPhi.coerceIn(-90f, 90f), spec) }
+  }
 
   Card(
     modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenLocations),
@@ -538,37 +665,79 @@ private fun UrMiniMap(
         fontWeight = FontWeight.Bold,
       )
       Box(
-        modifier = Modifier.fillMaxWidth().height(168.dp),
+        modifier = Modifier.fillMaxWidth().height(190.dp),
         contentAlignment = Alignment.Center,
       ) {
         Canvas(Modifier.matchParentSize()) {
           val center = Offset(size.width / 2f, size.height / 2f)
-          val radius = minOf(size.width, size.height) / 2f
-          drawCircle(accent.copy(alpha = 0.07f), radius = radius)
-          drawCircle(accent.copy(alpha = 0.45f), radius = radius * pulse, style = Stroke(2.dp.toPx()))
-          drawLine(
-            accent.copy(alpha = 0.22f),
-            Offset(center.x - radius, center.y),
-            Offset(center.x + radius, center.y),
-            strokeWidth = 1.dp.toPx(),
-          )
-          drawLine(
-            accent.copy(alpha = 0.22f),
-            Offset(center.x, center.y - radius),
-            Offset(center.x, center.y + radius),
-            strokeWidth = 1.dp.toPx(),
-          )
-          locations.take(40).forEachIndexed { index, location ->
-            val seed = (location.id.hashCode() and 0x7fffffff) % 360
-            val angle = seed.toFloat() * (PI / 180f).toFloat()
-            val ring = radius * (0.45f + ((index % 3) * 0.16f))
-            val dot = Offset(center.x + cos(angle) * ring, center.y + sin(angle) * ring * 0.8f)
-            val selected = selectedCountry.equals(location.name, ignoreCase = true) ||
-              selectedCountry.equals(location.countryCode, ignoreCase = true)
+          val scale = minOf(size.width, size.height) * 0.43f
+          val rotLambda = lambda.value
+          val rotPhi = phi.value
+
+          drawCircle(accent.copy(alpha = 0.08f), radius = scale)
+          drawCircle(accent.copy(alpha = 0.55f), radius = scale, style = Stroke(1.5.dp.toPx()))
+
+          WorldLandData.polygons.forEach { coords ->
+            if (coords.size < 6) return@forEach
+            val path = Path()
+            var started = false
+            var anyVisible = false
+            var index = 0
+            while (index + 1 < coords.size) {
+              val lon = coords[index] / 10000f * 360f - 180f
+              val lat = 90f - coords[index + 1] / 10000f * 180f
+              val point = urGlobeProject(lon, lat, rotLambda, rotPhi, scale, center)
+              if (point.visible) anyVisible = true
+              if (!started) {
+                path.moveTo(point.x, point.y)
+                started = true
+              } else {
+                path.lineTo(point.x, point.y)
+              }
+              index += 2
+            }
+            if (started && anyVisible) {
+              path.close()
+              drawPath(path, accent.copy(alpha = 0.14f))
+              drawPath(path, accent.copy(alpha = 0.32f), style = Stroke(0.7.dp.toPx()))
+            }
+          }
+
+          for (lon in -150..180 step 30) {
+            var previous: UrGlobePoint? = null
+            for (lat in -80..80 step 5) {
+              val point = urGlobeProject(lon.toFloat(), lat.toFloat(), rotLambda, rotPhi, scale, center)
+              val prev = previous
+              if (prev != null && prev.visible && point.visible) {
+                drawLine(accent.copy(alpha = 0.16f), Offset(prev.x, prev.y), Offset(point.x, point.y), 0.6.dp.toPx())
+              }
+              previous = point
+            }
+          }
+          for (lat in -60..60 step 30) {
+            var previous: UrGlobePoint? = null
+            for (lon in -180..180 step 5) {
+              val point = urGlobeProject(lon.toFloat(), lat.toFloat(), rotLambda, rotPhi, scale, center)
+              val prev = previous
+              if (prev != null && prev.visible && point.visible) {
+                drawLine(accent.copy(alpha = 0.16f), Offset(prev.x, prev.y), Offset(point.x, point.y), 0.6.dp.toPx())
+              }
+              previous = point
+            }
+          }
+
+          providers.forEach { provider ->
+            if (provider.lat == 0f && provider.lon == 0f) return@forEach
+            val point = urGlobeProject(provider.lon, provider.lat, rotLambda, rotPhi, scale, center)
+            if (!point.visible) return@forEach
+            val isSelected = provider.id.equals(selectedProviderId, ignoreCase = true)
+            if (isSelected) {
+              drawCircle(UrPink.copy(alpha = 0.30f), radius = 9.dp.toPx(), center = Offset(point.x, point.y))
+            }
             drawCircle(
-              color = if (selected) UrPink else accent.copy(alpha = 0.55f),
-              radius = (if (selected) 5f else 3f).dp.toPx(),
-              center = dot,
+              color = if (isSelected) UrPink else UrGreen.copy(alpha = 0.85f),
+              radius = (if (isSelected) 5f else 3.5f).dp.toPx(),
+              center = Offset(point.x, point.y),
             )
           }
         }
@@ -938,10 +1107,6 @@ private fun UrPortsTab(
     SettingsCard(title = stringResource(R.string.urnetwork_ports_title), icon = Icons.Outlined.Tune) {
       UrField(proxyText, { proxyText = it }, R.string.urnetwork_proxy_port_label, saving, KeyboardType.Number)
       UrField(t2sText, { t2sText = it }, R.string.urnetwork_t2s_port_label, saving, KeyboardType.Number)
-    }
-    SettingsCard(title = stringResource(R.string.urnetwork_interfaces_title), icon = Icons.Outlined.Wifi) {
-      UrField(mobile, { mobile = it }, R.string.urnetwork_iface_mobile_label, saving)
-      UrField(wifi, { wifi = it }, R.string.urnetwork_iface_wifi_label, saving)
     }
     SettingsCard(
       title = stringResource(R.string.urnetwork_provider_status_enabled),

@@ -293,14 +293,16 @@ jobs:
             [[ -n "${!name:-}" ]] || { echo "::error::$name missing"; exit 1; }
           done
           mkdir -p keystores
-          printf '%s' "$ZDT_KEYSTORE_BASE64" | base64 -d > keystores/zdt-debug.keystore
-          chmod 600 keystores/zdt-debug.keystore
+          KEYSTORE_PATH="$(pwd)/keystores/zdt-debug.keystore"
+          printf '%s' "$ZDT_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$ZDT_KEYSTORE_PASSWORD" -alias "$ZDT_KEY_ALIAS" >/dev/null
           {
-            echo "storeFile=$(pwd)/keystores/zdt-debug.keystore"
+            echo "storeFile=$KEYSTORE_PATH"
             echo "storePassword=$ZDT_KEYSTORE_PASSWORD"
             echo "keyAlias=$ZDT_KEY_ALIAS"
             echo "keyPassword=$ZDT_KEY_PASSWORD"
-          } >> application/gradle.properties
+          } > application/keystore.properties
 
       - name: Build APKs
         working-directory: application

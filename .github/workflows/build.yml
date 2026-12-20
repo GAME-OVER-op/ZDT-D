@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+    # Full builds are release builds: they run only when the version changes.
+    # Ordinary pushes are handled by fast-build.yml.
+    paths:
+      - module.prop
   workflow_dispatch:
     inputs:
       build_type:
@@ -7452,6 +7456,92 @@ jobs:
               echo "Stable non-root upload attempts: \`${STABLE_NONROOT_UPLOAD_ATTEMPTS}\`"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write tool source manifest
+        env:
+          GO_VERSION: ${{ env.GO_VERSION }}
+          NDK_VERSION: ${{ env.NDK_VERSION }}
+          NATIVE_NDK_VERSION: ${{ env.NATIVE_NDK_VERSION }}
+          AMNEZIAWG_GO_REF: ${{ env.AMNEZIAWG_GO_REF }}
+          AMNEZIAWG_TOOLS_REF: ${{ env.AMNEZIAWG_TOOLS_REF }}
+          WIREPROXY_REF: ${{ env.WIREPROXY_REF }}
+          TUN2SOCKS_REF: ${{ env.TUN2SOCKS_REF }}
+          MIHOMO_REF: ${{ env.MIHOMO_REF }}
+          SING_BOX_REF: ${{ env.SING_BOX_REF }}
+          SING_BOX_LX_REF: ${{ env.SING_BOX_LX_REF }}
+          HYSTERIA_REF: ${{ env.HYSTERIA_REF }}
+          BYEDPI_REF: ${{ env.BYEDPI_REF }}
+          DNSCRYPT_PROXY_REF: ${{ env.DNSCRYPT_PROXY_REF }}
+          MIERU_REF: ${{ env.MIERU_REF }}
+          OPERA_PROXY_REF: ${{ env.OPERA_PROXY_REF }}
+          DPITUNNEL_REF: ${{ env.DPITUNNEL_REF }}
+          TOR_REF: ${{ env.TOR_REF }}
+          LYREBIRD_REF: ${{ env.LYREBIRD_REF }}
+          TG_WS_PROXY_REF: ${{ env.TG_WS_PROXY_REF }}
+          HEV_SOCKS5_TUNNEL_REF: ${{ env.HEV_SOCKS5_TUNNEL_REF }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          tools = [
+            ("amneziawg-go", "https://github.com/amnezia-vpn/amneziawg-go.git", "AMNEZIAWG_GO_REF"),
+            ("amneziawg-tools", "https://github.com/amnezia-vpn/amneziawg-tools.git", "AMNEZIAWG_TOOLS_REF"),
+            ("wireproxy", "https://github.com/windtf/wireproxy.git", "WIREPROXY_REF"),
+            ("tun2socks", "https://github.com/xjasonlyu/tun2socks.git", "TUN2SOCKS_REF"),
+            ("mihomo", "https://github.com/MetaCubeX/mihomo.git", "MIHOMO_REF"),
+            ("sing-box", "https://github.com/SagerNet/sing-box.git", "SING_BOX_REF"),
+            ("sing-box-lx", "https://github.com/Leadaxe/sing-box-lx.git", "SING_BOX_LX_REF"),
+            ("hysteria2", "https://github.com/apernet/hysteria.git", "HYSTERIA_REF"),
+            ("byedpi", "https://github.com/hufrea/byedpi.git", "BYEDPI_REF"),
+            ("dnscrypt-proxy", "https://github.com/DNSCrypt/dnscrypt-proxy.git", "DNSCRYPT_PROXY_REF"),
+            ("mieru", "https://github.com/enfein/mieru.git", "MIERU_REF"),
+            ("opera-proxy", "https://github.com/Alexey71/opera-proxy.git", "OPERA_PROXY_REF"),
+            ("dpitunnel", "https://github.com/nomoresat/DPITunnel-cli.git", "DPITUNNEL_REF"),
+            ("tor", "https://gitlab.torproject.org/tpo/core/tor.git", "TOR_REF"),
+            ("lyrebird", "https://github.com/ProducerIsGreat/lyrebird.git", "LYREBIRD_REF"),
+            ("tg-ws-proxy", "https://github.com/valnesfjord/tg-ws-proxy-rs.git", "TG_WS_PROXY_REF"),
+            ("hev-socks5-tunnel", "https://github.com/heiher/hev-socks5-tunnel.git", "HEV_SOCKS5_TUNNEL_REF"),
+          ]
+
+          def resolve(url, ref):
+            try:
+              out = subprocess.check_output(["git", "ls-remote", url, ref], text=True, timeout=60)
+            except Exception:
+              return None
+            for line in out.splitlines():
+              parts = line.split("\t", 1)
+              if len(parts) != 2:
+                continue
+              sha, name = parts
+              if name in ("refs/tags/" + ref, "refs/heads/" + ref, "refs/tags/" + ref + "^{}"):
+                return sha
+            return None
+
+          entries = {}
+          for name, url, env_name in tools:
+            ref = os.environ.get(env_name, "")
+            entries[name] = {"ref": ref, "commit": resolve(url, ref) if ref else None}
+
+          manifest = {
+            "schema": 1,
+            "go": os.environ.get("GO_VERSION", ""),
+            "ndk": os.environ.get("NDK_VERSION", ""),
+            "native_ndk": os.environ.get("NATIVE_NDK_VERSION", ""),
+            "tools": entries,
+          }
+          os.makedirs("out/technical", exist_ok=True)
+          with open("out/technical/tool-sources.json", "w") as f:
+            json.dump(manifest, f, indent=2, sort_keys=True)
+          print("tool source manifest written")
+          PY
+
+      - name: Upload tool source manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s out/technical/tool-sources.json || { echo "::error::tool source manifest missing"; exit 1; }
+          gh release upload Technical_Assets out/technical/tool-sources.json#tool-sources.json --clobber
 
       - name: Publish ready status
         continue-on-error: true

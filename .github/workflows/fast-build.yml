@@ -1,0 +1,328 @@
+name: Fast build (service APKs)
+
+on:
+  push:
+    branches:
+      - main
+    # Release builds are handled by build.yml when module.prop changes.
+    paths-ignore:
+      - module.prop
+  workflow_dispatch:
+
+concurrency:
+  group: zdt-d-fast-build
+  cancel-in-progress: true
+
+env:
+  ANDROID_API_LEVEL: "37.0"
+  ZDT_COMPILE_SDK: 37
+  ZDT_COMPILE_SDK_MINOR: 0
+  ANDROID_BUILD_TOOLS_VERSION: "37.0.0"
+  GRADLE_VERSION: "9.6.0"
+  BUILD_TYPE: Release
+  NDK_VERSION: "27.2.12479018"
+  NATIVE_NDK_VERSION: "30.0.16248370"
+  HEV_SOCKS5_TUNNEL_REF: "2.18.0"
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Check whether a full build is required
+    runs-on: ubuntu-latest
+    outputs:
+      delegate: ${{ steps.decide.outputs.delegate }}
+      reason: ${{ steps.decide.outputs.reason }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Detect native and packaging changes
+        id: native
+        run: |
+          set -euo pipefail
+          CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git diff-tree --no-commit-id --name-only -r HEAD || true)"
+          if printf '%s\n' "$CHANGED" | grep -Eq '^(rust/|module_template/|zygisk/|scripts/module/|\.github/workflows/build\.yml$)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compare upstream sources
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AMNEZIAWG_GO_REF: "v3.1.20260828"
+          AMNEZIAWG_TOOLS_REF: "v3.1.20260812"
+          WIREPROXY_REF: "v1.1.3"
+          TUN2SOCKS_REF: "v2.7.0"
+          MIHOMO_REF: "v1.19.30"
+          SING_BOX_REF: "v1.14.1"
+          SING_BOX_LX_REF: "v1.14.3-lx.22"
+          HYSTERIA_REF: "v2.12.3"
+          BYEDPI_REF: "v0.17.3"
+          DNSCRYPT_PROXY_REF: "2.1.18"
+          MIERU_REF: "v3.38.0"
+          OPERA_PROXY_REF: "v1.28.0"
+          DPITUNNEL_REF: "main"
+          TOR_REF: "tor-0.4.9.13"
+          LYREBIRD_REF: "main"
+          TG_WS_PROXY_REF: "v1.6.4"
+          HEV_SOCKS5_TUNNEL_REF: "2.18.0"
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+
+          tools = {
+            "amneziawg-go": ("https://github.com/amnezia-vpn/amneziawg-go.git", os.environ["AMNEZIAWG_GO_REF"]),
+            "amneziawg-tools": ("https://github.com/amnezia-vpn/amneziawg-tools.git", os.environ["AMNEZIAWG_TOOLS_REF"]),
+            "wireproxy": ("https://github.com/windtf/wireproxy.git", os.environ["WIREPROXY_REF"]),
+            "tun2socks": ("https://github.com/xjasonlyu/tun2socks.git", os.environ["TUN2SOCKS_REF"]),
+            "mihomo": ("https://github.com/MetaCubeX/mihomo.git", os.environ["MIHOMO_REF"]),
+            "sing-box": ("https://github.com/SagerNet/sing-box.git", os.environ["SING_BOX_REF"]),
+            "sing-box-lx": ("https://github.com/Leadaxe/sing-box-lx.git", os.environ["SING_BOX_LX_REF"]),
+            "hysteria2": ("https://github.com/apernet/hysteria.git", os.environ["HYSTERIA_REF"]),
+            "byedpi": ("https://github.com/hufrea/byedpi.git", os.environ["BYEDPI_REF"]),
+            "dnscrypt-proxy": ("https://github.com/DNSCrypt/dnscrypt-proxy.git", os.environ["DNSCRYPT_PROXY_REF"]),
+            "mieru": ("https://github.com/enfein/mieru.git", os.environ["MIERU_REF"]),
+            "opera-proxy": ("https://github.com/Alexey71/opera-proxy.git", os.environ["OPERA_PROXY_REF"]),
+            "dpitunnel": ("https://github.com/nomoresat/DPITunnel-cli.git", os.environ["DPITUNNEL_REF"]),
+            "tor": ("https://gitlab.torproject.org/tpo/core/tor.git", os.environ["TOR_REF"]),
+            "lyrebird": ("https://github.com/ProducerIsGreat/lyrebird.git", os.environ["LYREBIRD_REF"]),
+            "tg-ws-proxy": ("https://github.com/valnesfjord/tg-ws-proxy-rs.git", os.environ["TG_WS_PROXY_REF"]),
+            "hev-socks5-tunnel": ("https://github.com/heiher/hev-socks5-tunnel.git", os.environ["HEV_SOCKS5_TUNNEL_REF"]),
+          }
+
+          def current(url, ref):
+            try:
+              out = subprocess.check_output(["git", "ls-remote", url, ref], text=True, timeout=60)
+            except Exception:
+              return None
+            for line in out.splitlines():
+              parts = line.split("\t", 1)
+              if len(parts) != 2:
+                continue
+              sha, name = parts
+              if name in ("refs/tags/" + ref, "refs/heads/" + ref, "refs/tags/" + ref + "^{}"):
+                return sha
+            return None
+
+          try:
+            with urllib.request.urlopen(
+              "https://github.com/GAME-OVER-op/ZDT-D/releases/download/Technical_Assets/tool-sources.json",
+              timeout=30,
+            ) as response:
+              old = json.load(response)
+          except Exception:
+            print("No usable tool-sources.json in Technical_Assets; delegate to full build")
+            print("changed=true")
+            raise SystemExit(0)
+
+          old_tools = old.get("tools", {})
+          changed = False
+          for name, (url, ref) in tools.items():
+            expected = old_tools.get(name, {}).get("commit")
+            actual = current(url, ref)
+            if not expected or not actual or expected != actual:
+              print("upstream changed or unknown:", name, "expected", expected, "actual", actual)
+              changed = True
+          print("changed=" + ("true" if changed else "false"))
+          PY
+
+      - name: Decide
+        id: decide
+        env:
+          NATIVE_CHANGED: ${{ steps.native.outputs.changed }}
+          UPSTREAM_CHANGED: ${{ steps.upstream.outputs.changed }}
+        run: |
+          set -euo pipefail
+          delegate=false
+          reason="Native sources and upstream pins are unchanged"
+          if [[ "$NATIVE_CHANGED" == "true" ]]; then
+            delegate=true
+            reason="Native or packaging sources changed"
+          elif [[ "$UPSTREAM_CHANGED" == "true" ]]; then
+            delegate=true
+            reason="An upstream tool moved to a new commit"
+          fi
+          echo "delegate=$delegate" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "Delegate to full build: $delegate ($reason)"
+
+      - name: Trigger full release build
+        if: steps.decide.outputs.delegate == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "Fast build delegates to build.yml: ${{ steps.decide.outputs.reason }}"
+          gh workflow run build.yml --ref main
+
+  fast:
+    name: Reuse published binaries and build APKs
+    runs-on: ubuntu-latest
+    needs: check
+    if: needs.check.outputs.delegate != 'true'
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | head -1)"
+          fi
+          yes 2>/dev/null | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          for pkg in "platform-tools" "platforms;android-$ANDROID_API_LEVEL" "build-tools;$ANDROID_BUILD_TOOLS_VERSION" "ndk;$NATIVE_NDK_VERSION"; do
+            "$SDKMANAGER" "$pkg" || { echo "::error::Unable to install $pkg"; exit 1; }
+          done
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/$NATIVE_NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NATIVE_NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-read-only: false
+
+      - name: Download published service APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/fast-cache
+          gh release download service-build --repo GAME-OVER-op/ZDT-D \
+            -p 'ZDT-D-service-build.apk' \
+            -p 'ZDT-D-service-build-nonroot.apk' \
+            -D out/fast-cache
+          test -s out/fast-cache/ZDT-D-service-build.apk
+          test -s out/fast-cache/ZDT-D-service-build-nonroot.apk
+
+      - name: Restore APK assets and module from published build
+        run: |
+          set -euo pipefail
+          APK="out/fast-cache/ZDT-D-service-build.apk"
+          NONROOT="out/fast-cache/ZDT-D-service-build-nonroot.apk"
+          GEN="application/app/build/generated/zdt-root-assets/main"
+          JNI="application/app/build/generated/zdt-nonroot-jni/main"
+          mkdir -p "$GEN/dpi-detector/arm64-v8a" "$GEN/dpi-detector/armeabi-v7a" \
+            "$GEN/nfqws-tester/arm64-v8a" "$GEN/nfqws-tester/armeabi-v7a" \
+            "$GEN/metadata" out/module "$JNI/arm64-v8a" "$JNI/armeabi-v7a"
+
+          unzip -p "$APK" assets/dpi-detector/arm64-v8a/dpi-detector > "$GEN/dpi-detector/arm64-v8a/dpi-detector"
+          unzip -p "$APK" assets/dpi-detector/armeabi-v7a/dpi-detector > "$GEN/dpi-detector/armeabi-v7a/dpi-detector"
+          unzip -p "$APK" assets/nfqws-tester/arm64-v8a/nfqws_tester > "$GEN/nfqws-tester/arm64-v8a/nfqws_tester"
+          unzip -p "$APK" assets/nfqws-tester/armeabi-v7a/nfqws_tester > "$GEN/nfqws-tester/armeabi-v7a/nfqws_tester"
+          unzip -p "$APK" assets/module.prop > "$GEN/module.prop"
+          unzip -p "$APK" assets/metadata/zdt_module.sha256 > "$GEN/metadata/zdt_module.sha256"
+          unzip -p "$APK" assets/metadata/zdt_module.cache > "$GEN/metadata/zdt_module.cache"
+          unzip -p "$APK" assets/zdt_module.zip > out/module/zdt_module.zip
+          chmod 755 "$GEN"/dpi-detector/*/* "$GEN"/nfqws-tester/*/*
+
+          for abi in arm64-v8a armeabi-v7a; do
+            for name in t2s byedpi opera-proxy hysteria2 sing-box mieru wireproxy; do
+              case "$name" in
+                opera-proxy) lib=libzdt_operaproxy.so ;;
+                sing-box) lib=libzdt_singbox.so ;;
+                *) lib="libzdt_${name}.so" ;;
+              esac
+              unzip -p "$NONROOT" "lib/$abi/$lib" > "$JNI/$abi/$lib"
+              chmod 755 "$JNI/$abi/$lib"
+            done
+          done
+          test -s out/module/zdt_module.zip
+
+      - name: Build hev-socks5-tunnel AAR
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/hev-socks5-tunnel-android"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          git clone --recursive --depth 1 --branch "$HEV_SOCKS5_TUNNEL_REF" \
+            https://github.com/heiher/hev-socks5-tunnel.git "$WORK/jni"
+          "$ANDROID_NDK_ROOT/ndk-build" -C "$WORK" APP_PLATFORM=android-26 \
+            APP_ABI="arm64-v8a armeabi-v7a" -j"$(nproc)"
+          BINDING_SRC="$(find "$WORK/jni/android" -path '*/hev/htproxy/TProxyService.java' -type f -print -quit)"
+          test -n "$BINDING_SRC" -a -s "$BINDING_SRC"
+          CLASS_ROOT="$RUNNER_TEMP/hev-classes"
+          AAR_ROOT="$RUNNER_TEMP/hev-aar"
+          OUT="$GITHUB_WORKSPACE/out/hev/hev-socks5-tunnel.aar"
+          rm -rf "$CLASS_ROOT" "$AAR_ROOT"
+          mkdir -p "$CLASS_ROOT" "$AAR_ROOT/jni/arm64-v8a" "$AAR_ROOT/jni/armeabi-v7a" "$(dirname "$OUT")"
+          cp -f "$WORK/libs/arm64-v8a/libhev-socks5-tunnel.so" "$AAR_ROOT/jni/arm64-v8a/"
+          cp -f "$WORK/libs/armeabi-v7a/libhev-socks5-tunnel.so" "$AAR_ROOT/jni/armeabi-v7a/"
+          javac --release 8 -d "$CLASS_ROOT" "$BINDING_SRC"
+          jar --create --file "$AAR_ROOT/classes.jar" -C "$CLASS_ROOT" .
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="hev.htproxy" />' > "$AAR_ROOT/AndroidManifest.xml"
+          : > "$AAR_ROOT/R.txt"
+          printf '%s\n' '-keep class hev.htproxy.TProxyService { *; }' > "$AAR_ROOT/proguard.txt"
+          mkdir -p "$AAR_ROOT/assets"
+          cp -f "$WORK/jni/LICENSE" "$AAR_ROOT/assets/hev-socks5-tunnel-LICENSE.txt"
+          (cd "$AAR_ROOT" && zip -q -9 -r "$OUT" .)
+          test -s "$OUT"
+          mkdir -p application/app/libs
+          cp -f "$OUT" application/app/libs/hev-socks5-tunnel.aar
+
+      - name: Write local.properties and restore signing keystore
+        env:
+          ZDT_KEYSTORE_BASE64: ${{ secrets.ZDT_KEYSTORE_BASE64 }}
+          ZDT_KEYSTORE_PASSWORD: ${{ secrets.ZDT_KEYSTORE_PASSWORD }}
+          ZDT_KEY_ALIAS: ${{ secrets.ZDT_KEY_ALIAS }}
+          ZDT_KEY_PASSWORD: ${{ secrets.ZDT_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > application/local.properties
+          for name in ZDT_KEYSTORE_BASE64 ZDT_KEYSTORE_PASSWORD ZDT_KEY_ALIAS ZDT_KEY_PASSWORD; do
+            [[ -n "${!name:-}" ]] || { echo "::error::$name missing"; exit 1; }
+          done
+          mkdir -p keystores
+          printf '%s' "$ZDT_KEYSTORE_BASE64" | base64 -d > keystores/zdt-debug.keystore
+          chmod 600 keystores/zdt-debug.keystore
+          {
+            echo "storeFile=$(pwd)/keystores/zdt-debug.keystore"
+            echo "storePassword=$ZDT_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ZDT_KEY_ALIAS"
+            echo "keyPassword=$ZDT_KEY_PASSWORD"
+          } >> application/gradle.properties
+
+      - name: Build APKs
+        working-directory: application
+        run: |
+          set -euo pipefail
+          ARGS=(--no-daemon --no-parallel --max-workers=2 \
+            "-PzdtCompileSdk=$ZDT_COMPILE_SDK" \
+            "-PzdtCompileSdkMinor=$ZDT_COMPILE_SDK_MINOR" \
+            "-PzdtRequireHevAar=true")
+          gradle "${ARGS[@]}" assembleBundledRelease
+          gradle "${ARGS[@]}" assembleOnlineRelease
+          gradle "${ARGS[@]}" assembleNonrootRelease
+
+      - name: Publish service APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BUNDLED="$(find application -path '*/build/outputs/apk/bundled/release/*.apk' -type f | sort | tail -1)"
+          ONLINE="$(find application -path '*/build/outputs/apk/online/release/*.apk' -type f | sort | tail -1)"
+          NONROOT="$(find application -path '*/build/outputs/apk/nonroot/release/*.apk' -type f | sort | tail -1)"
+          for apk in "$BUNDLED" "$ONLINE" "$NONROOT"; do
+            test -s "$apk" || { echo "::error::APK missing: $apk"; exit 1; }
+          done
+          gh release upload service-build "${BUNDLED}#ZDT-D-service-build.apk" --clobber
+          gh release upload service-build "${ONLINE}#ZDT-D-service-build-online.apk" --clobber
+          gh release upload service-build "${NONROOT}#ZDT-D-service-build-nonroot.apk" --clobber

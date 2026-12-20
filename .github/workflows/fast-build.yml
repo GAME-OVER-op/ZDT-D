@@ -230,6 +230,7 @@ jobs:
           unzip -p "$APK" assets/nfqws-tester/arm64-v8a/nfqws_tester > "$GEN/nfqws-tester/arm64-v8a/nfqws_tester"
           unzip -p "$APK" assets/nfqws-tester/armeabi-v7a/nfqws_tester > "$GEN/nfqws-tester/armeabi-v7a/nfqws_tester"
           unzip -p "$APK" assets/module.prop > "$GEN/module.prop"
+          cp -f "$GEN/module.prop" out/module/module.prop
           unzip -p "$APK" assets/metadata/zdt_module.sha256 > "$GEN/metadata/zdt_module.sha256"
           unzip -p "$APK" assets/metadata/zdt_module.cache > "$GEN/metadata/zdt_module.cache"
           unzip -p "$APK" assets/zdt_module.zip > out/module/zdt_module.zip

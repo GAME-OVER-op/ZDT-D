@@ -327,6 +327,9 @@ jobs:
           for apk in "$BUNDLED" "$ONLINE" "$NONROOT"; do
             test -s "$apk" || { echo "::error::APK missing: $apk"; exit 1; }
           done
-          gh release upload service-build "${BUNDLED}#ZDT-D-service-build.apk" --clobber
-          gh release upload service-build "${ONLINE}#ZDT-D-service-build-online.apk" --clobber
-          gh release upload service-build "${NONROOT}#ZDT-D-service-build-nonroot.apk" --clobber
+          cp -f "$BUNDLED" out/ZDT-D-service-build.apk
+          cp -f "$ONLINE" out/ZDT-D-service-build-online.apk
+          cp -f "$NONROOT" out/ZDT-D-service-build-nonroot.apk
+          gh release upload service-build out/ZDT-D-service-build.apk --clobber
+          gh release upload service-build out/ZDT-D-service-build-online.apk --clobber
+          gh release upload service-build out/ZDT-D-service-build-nonroot.apk --clobber

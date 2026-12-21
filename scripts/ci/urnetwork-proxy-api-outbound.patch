@@ -1,5 +1,5 @@
 diff --git a/socks/main.go b/socks/main.go
-index c6fd718..5aa0d0f 100644
+index c6fd718..6246605 100644
 --- a/socks/main.go
 +++ b/socks/main.go
 @@ -8,6 +8,7 @@ import (
@@ -18,17 +18,20 @@ index c6fd718..5aa0d0f 100644
  )
  
  // this value is set via the linker, e.g.
-@@ -40,10 +42,20 @@ func initGlog() {
+@@ -40,10 +42,23 @@ func initGlog() {
  	os.Stderr = os.Stdout
  }
  
 +// Strategy for the client's own traffic: api bootstrap, login, location and
 +// provider discovery, and the platform transports that carry every window
 +// (in this architecture the client reaches exits only through the platform,
-+// so the platform ws is part of reaching the network). With --api-proxy set
-+// these dial through a socks5 outbound so a blocked network can still be
-+// bootstrapped. Exit selection and provider data stay inside that channel;
-+// nothing else in this process dials the network directly.
++// so the platform channel is part of reaching the network). Two mechanisms
++// keep a censored network reachable, the same ones the official clients use:
++// the alt carriers -- QUIC h3 on udp 443 and whodis on udp 53/4053 to the
++// alt host derived from the platform url, sni and certificates unchanged --
++// and, when --api-proxy is set, the tcp dialers through a socks5 outbound.
++// The alt dials leave below the dial context, so the outbound only carries
++// what alt cannot reach.
 +var apiStrategyFactory = connect.NewClientStrategyWithDefaults
 +
  func main() {
@@ -39,17 +42,18 @@ index c6fd718..5aa0d0f 100644
  		platformURL    string
  		userAuth       string
  		password       string
-@@ -71,6 +83,9 @@ Options:
+@@ -71,6 +86,10 @@ Options:
      --socks-user=<socks-user>      socks5 username clients must send (env SOCKS_USER)
      --socks-password=<socks-pass>  socks5 password clients must send (env SOCKS_PASSWORD)
      --api-url=<api-url>            api url (env API_URL, default https://api.bringyour.com)
 +    --api-proxy=<socks5-url>       socks5 outbound for the client's own api and
-+                                   platform traffic (env API_PROXY), e.g.
-+                                   socks5://user:pass@127.0.0.1:2080
++                                   platform tcp traffic (env API_PROXY), e.g.
++                                   socks5://user:pass@127.0.0.1:2080; the alt
++                                   quic carriers dial around it directly
      --platform-url=<platform-url>  platform url (env PLATFORM_URL, default wss://connect.bringyour.com)
      --user-auth=<user-auth>        user auth (env USER_AUTH)
      --password=<password>          password (env PASSWORD)
-@@ -109,6 +124,7 @@ Options:
+@@ -109,6 +128,7 @@ Options:
  	}
  	cfg.addr = pick("--addr", "ADDR", "127.0.0.1:9999")
  	cfg.apiURL = pick("--api-url", "API_URL", "https://api.bringyour.com")
@@ -57,27 +61,51 @@ index c6fd718..5aa0d0f 100644
  	cfg.platformURL = pick("--platform-url", "PLATFORM_URL", "wss://connect.bringyour.com")
  	cfg.userAuth = pick("--user-auth", "USER_AUTH", "")
  	cfg.password = pick("--password", "PASSWORD", "")
-@@ -147,6 +163,19 @@ Options:
+@@ -147,6 +167,28 @@ Options:
  		os.Exit(1)
  	}
  
++	// alt host for the censorship-resilient carriers; the label rule that
++	// derives it is the one the official clients run on every space that has
++	// an alt deployment (connect.x -> alt.x)
++	altUrl := connect.AltUrlFromPlatformUrl(cfg.platformURL)
++
++	var apiProxySettings *connect.ProxySettings
 +	if cfg.apiProxy != "" {
-+		apiProxySettings, err := parseSocksProxySetting(cfg.apiProxy)
++		var err error
++		apiProxySettings, err = parseSocksProxySetting(cfg.apiProxy)
 +		if err != nil {
 +			fmt.Fprintf(os.Stderr, "invalid --api-proxy: %v\n", err)
 +			os.Exit(1)
 +		}
-+		apiStrategyFactory = func(ctx context.Context) *connect.ClientStrategy {
-+			settings := connect.DefaultClientStrategySettings()
-+			settings.ConnectSettings.ProxySettings = apiProxySettings
-+			return connect.NewClientStrategy(ctx, settings)
-+		}
++	}
++
++	apiStrategyFactory = func(ctx context.Context) *connect.ClientStrategy {
++		settings := connect.DefaultClientStrategySettings()
++		settings.AltUrl = altUrl
++		settings.ConnectSettings.ProxySettings = apiProxySettings
++		return connect.NewClientStrategy(ctx, settings)
 +	}
 +
  	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
  	defer stop()
  
-@@ -203,7 +232,7 @@ Options:
+@@ -200,10 +242,22 @@ Options:
+ 
+ 		fmt.Println("my clientID:", clientID)
+ 
++		generatorSettings := connect.DefaultApiMultiClientGeneratorSettings()
++		if altUrl != "" {
++			// the h3, h3dns and h3dnspump carriers of every window transport
++			// send their packets to the alt host while the sni and quic
++			// authentication stay the platform url's host
++			generatorSettings.PlatformTransportSettingsGenerator = func() *connect.PlatformTransportSettings {
++				settings := connect.DefaultPlatformTransportSettings()
++				settings.AltUrl = altUrl
++				return settings
++			}
++		}
++
  		generator := connect.NewApiMultiClientGenerator(
  			ctx,
  			providersSpec,
@@ -86,7 +114,16 @@ index c6fd718..5aa0d0f 100644
  			// exclude self
  			[]connect.Id{
  				clientID,
-@@ -654,7 +683,7 @@ func getProviderSpec(
+@@ -217,7 +271,7 @@ Options:
+ 			&clientID,
+ 			// connect.DefaultClientSettingsNoNetworkEvents,
+ 			connect.DefaultClientSettings,
+-			connect.DefaultApiMultiClientGeneratorSettings(),
++			generatorSettings,
+ 		)
+ 
+ 		dev, err := connect.CreateTunWithDefaults(ctx)
+@@ -654,7 +708,7 @@ func getProviderSpec(
  func login(ctx context.Context, apiURL, userAuth, password string) (string, error) {
  	api := connect.NewBringYourApi(
  		ctx,
@@ -95,7 +132,7 @@ index c6fd718..5aa0d0f 100644
  		apiURL,
  	)
  
-@@ -700,7 +729,7 @@ func login(ctx context.Context, apiURL, userAuth, password string) (string, erro
+@@ -700,7 +754,7 @@ func login(ctx context.Context, apiURL, userAuth, password string) (string, erro
  func loginWithAuthCode(ctx context.Context, apiURL, authCode string) (string, error) {
  	api := connect.NewBringYourApi(
  		ctx,
@@ -104,7 +141,7 @@ index c6fd718..5aa0d0f 100644
  		apiURL,
  	)
  
-@@ -719,7 +748,7 @@ func loginWithAuthCode(ctx context.Context, apiURL, authCode string) (string, er
+@@ -719,7 +773,7 @@ func loginWithAuthCode(ctx context.Context, apiURL, authCode string) (string, er
  
  func getProviderLocations(ctx context.Context, apiURL string, jwt string) (*FindLocationsResult, error) {
  
@@ -113,7 +150,7 @@ index c6fd718..5aa0d0f 100644
  
  	return connect.HttpGetWithStrategy(
  		ctx,
-@@ -741,7 +770,7 @@ func findProviderLocations(
+@@ -741,7 +795,7 @@ func findProviderLocations(
  	args *FindLocationsArgs,
  ) (*FindLocationsResult, error) {
  
@@ -122,7 +159,7 @@ index c6fd718..5aa0d0f 100644
  
  	return connect.HttpPostWithStrategy(
  		ctx,
-@@ -770,7 +799,7 @@ func findProviderLocations(
+@@ -770,7 +824,7 @@ func findProviderLocations(
  // }
  
  func findProviders(ctx context.Context, apiURL string, jwt string, args *FindProvidersArgs) (*FindProvidersResult, error) {
@@ -131,7 +168,7 @@ index c6fd718..5aa0d0f 100644
  
  	return connect.HttpPostWithStrategy(
  		ctx,
-@@ -784,7 +813,7 @@ func findProviders(ctx context.Context, apiURL string, jwt string, args *FindPro
+@@ -784,7 +838,7 @@ func findProviders(ctx context.Context, apiURL string, jwt string, args *FindPro
  }
  
  func authNetworkClient(ctx context.Context, apiURL, jwt string, req *connect.AuthNetworkClientArgs) (string, error) {
@@ -140,7 +177,7 @@ index c6fd718..5aa0d0f 100644
  
  	res, err := connect.HttpPostWithStrategy(
  		ctx,
-@@ -844,3 +873,26 @@ func mapSlice[T any, R any](s []T, f func(T) R) []R {
+@@ -844,3 +898,26 @@ func mapSlice[T any, R any](s []T, f func(T) R) []R {
  	}
  	return result
  }

@@ -2788,7 +2788,7 @@ APatch: 10700+</string>
     <string name="urnetwork_workaround_subscription">URL підписки</string>
     <string name="urnetwork_workaround_retry">Запросити код із сервера</string>
     <string name="urnetwork_workaround_code_body">Введіть код, надісланий на вашу пошту.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">Код запитано з сервера.</string>
     <string name="urnetwork_workaround_declined">Обхід відхилено. Можна повторити надсилання коду.</string>
     <string name="urnetwork_workaround_need_data">Введіть дані хоча б для одного способу.</string>
     <string name="urnetwork_workaround_failed">Сервер не зміг виконати запит.</string>

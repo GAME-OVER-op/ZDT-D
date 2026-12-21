@@ -2785,7 +2785,7 @@ APatch：10700+</string>
     <string name="urnetwork_workaround_subscription">订阅地址</string>
     <string name="urnetwork_workaround_retry">从服务器请求验证码</string>
     <string name="urnetwork_workaround_code_body">请输入发送到您邮箱的验证码。</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">已从服务器请求代码。</string>
     <string name="urnetwork_workaround_declined">已取消绕过。您可以重新发送验证码。</string>
     <string name="urnetwork_workaround_need_data">请至少填写一种方式的数据。</string>
     <string name="urnetwork_workaround_failed">服务器无法完成请求。</string>

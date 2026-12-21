@@ -2785,7 +2785,7 @@ ZDT-D を正しくインストールするには、metamodule が正常に動作
     <string name="urnetwork_workaround_subscription">サブスクリプション URL</string>
     <string name="urnetwork_workaround_retry">サーバーからコードを取得</string>
     <string name="urnetwork_workaround_code_body">メールで送信されたコードを入力してください。</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">サーバーにコードを要求しました。</string>
     <string name="urnetwork_workaround_declined">回避をキャンセルしました。コードを再送信できます。</string>
     <string name="urnetwork_workaround_need_data">選択した方法にデータを入力してください。</string>
     <string name="urnetwork_workaround_failed">サーバーがリクエストを完了できませんでした。</string>

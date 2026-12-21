@@ -2785,7 +2785,7 @@ ZDT-D를 올바르게 설치하려면 metamodule이 정상 작동하거나 완�
     <string name="urnetwork_workaround_subscription">구독 URL</string>
     <string name="urnetwork_workaround_retry">서버에서 코드 요청</string>
     <string name="urnetwork_workaround_code_body">이메일로 전송된 코드를 입력하세요.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">서버에서 코드를 요청했습니다.</string>
     <string name="urnetwork_workaround_declined">우회를 취소했습니다. 코드를 다시 요청할 수 있습니다.</string>
     <string name="urnetwork_workaround_need_data">선택한 방법 중 하나 이상에 데이터를 입력하세요.</string>
     <string name="urnetwork_workaround_failed">서버가 요청을 완료하지 못했습니다.</string>

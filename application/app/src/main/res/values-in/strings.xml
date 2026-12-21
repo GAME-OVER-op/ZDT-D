@@ -2785,7 +2785,7 @@ Penyebab yang tersisa kemungkinan berada di sisi daemon/API. Periksa log daemon 
     <string name="urnetwork_workaround_subscription">URL langganan</string>
     <string name="urnetwork_workaround_retry">Minta kode dari server</string>
     <string name="urnetwork_workaround_code_body">Masukkan kode yang dikirim ke email Anda.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">Kode diminta dari server.</string>
     <string name="urnetwork_workaround_declined">Workaround dibatalkan. Anda bisa mengirim ulang kode.</string>
     <string name="urnetwork_workaround_need_data">Isi data untuk minimal satu metode.</string>
     <string name="urnetwork_workaround_failed">Server gagal menyelesaikan permintaan.</string>

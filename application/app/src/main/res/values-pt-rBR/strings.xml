@@ -2786,7 +2786,7 @@ O motivo restante provavelmente está no daemon/API. Verifique os logs do daemon
     <string name="urnetwork_workaround_subscription">URL da assinatura</string>
     <string name="urnetwork_workaround_retry">Solicitar código pelo servidor</string>
     <string name="urnetwork_workaround_code_body">Digite o código enviado para seu e-mail.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">Código solicitado do servidor.</string>
     <string name="urnetwork_workaround_declined">Contorno cancelado. Você pode reenviar o código.</string>
     <string name="urnetwork_workaround_need_data">Informe os dados de pelo menos um método.</string>
     <string name="urnetwork_workaround_failed">O servidor não conseguiu concluir a solicitação.</string>

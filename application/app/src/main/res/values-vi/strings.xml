@@ -2785,7 +2785,7 @@ Nguyên nhân còn lại có thể nằm ở phía daemon/API. Kiểm tra nhật
     <string name="urnetwork_workaround_subscription">URL đăng ký</string>
     <string name="urnetwork_workaround_retry">Yêu cầu mã từ máy chủ</string>
     <string name="urnetwork_workaround_code_body">Nhập mã đã gửi tới email của bạn.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">Đã yêu cầu mã từ máy chủ.</string>
     <string name="urnetwork_workaround_declined">Đã hủy workaround. Bạn có thể gửi lại mã.</string>
     <string name="urnetwork_workaround_need_data">Nhập dữ liệu cho ít nhất một cách.</string>
     <string name="urnetwork_workaround_failed">Máy chủ không thể hoàn tất yêu cầu.</string>

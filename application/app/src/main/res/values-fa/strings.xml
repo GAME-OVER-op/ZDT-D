@@ -2786,7 +2786,7 @@ APatch: 10700+</string>
     <string name="urnetwork_workaround_subscription">آدرس اشتراک</string>
     <string name="urnetwork_workaround_retry">درخواست کد از سرور</string>
     <string name="urnetwork_workaround_code_body">کد ارسالشده به ایمیل خود را وارد کنید.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">کد از سرور درخواست شد.</string>
     <string name="urnetwork_workaround_declined">روش جایگزین لغو شد. می‌توانید دوباره کد بگیرید.</string>
     <string name="urnetwork_workaround_need_data">برای حداقل یک روش داده وارد کنید.</string>
     <string name="urnetwork_workaround_failed">سرور نتوانست درخواست را تکمیل کند.</string>

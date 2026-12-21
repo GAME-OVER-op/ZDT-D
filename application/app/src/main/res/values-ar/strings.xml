@@ -2790,7 +2790,7 @@ APatch: ‏10700+</string>
     <string name="urnetwork_workaround_subscription">رابط الاشتراك</string>
     <string name="urnetwork_workaround_retry">طلب الرمز من الخادم</string>
     <string name="urnetwork_workaround_code_body">أدخل الرمز المرسل إلى بريدك الإلكتروني.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">تم طلب الرمز من الخادم.</string>
     <string name="urnetwork_workaround_declined">تم إلغاء الالتفاف. يمكنك إعادة إرسال الرمز.</string>
     <string name="urnetwork_workaround_need_data">أدخل بيانات طريقة واحدة على الأقل.</string>
     <string name="urnetwork_workaround_failed">تعذّر على الخادم إكمال الطلب.</string>

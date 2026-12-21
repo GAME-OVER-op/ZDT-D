@@ -2786,7 +2786,7 @@ La causa restante probablemente está en el daemon/API. Revisa los registros del
     <string name="urnetwork_workaround_subscription">URL de la suscripción</string>
     <string name="urnetwork_workaround_retry">Solicitar código desde el servidor</string>
     <string name="urnetwork_workaround_code_body">Introduzca el código enviado a su correo.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">Código solicitado desde el servidor.</string>
     <string name="urnetwork_workaround_declined">Alternativa rechazada. Puede volver a solicitar el código.</string>
     <string name="urnetwork_workaround_need_data">Introduzca datos de al menos un método.</string>
     <string name="urnetwork_workaround_failed">El servidor no pudo completar la solicitud.</string>

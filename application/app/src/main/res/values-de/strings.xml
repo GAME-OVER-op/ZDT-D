@@ -2786,7 +2786,7 @@ Die verbleibende Ursache liegt wahrscheinlich beim Daemon/der API. Prüfe die Da
     <string name="urnetwork_workaround_subscription">Abonnement-URL</string>
     <string name="urnetwork_workaround_retry">Code vom Server anfordern</string>
     <string name="urnetwork_workaround_code_body">Geben Sie den per E-Mail erhaltenen Code ein.</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">Code vom Server angefordert.</string>
     <string name="urnetwork_workaround_declined">Umgehung abgelehnt. Sie können den Code erneut anfordern.</string>
     <string name="urnetwork_workaround_need_data">Geben Sie Daten für mindestens eine Methode ein.</string>
     <string name="urnetwork_workaround_failed">Der Server konnte die Anfrage nicht abschließen.</string>

@@ -2786,7 +2786,7 @@ ZDT-D को सही तरह इंस्टॉल करने के ल�
     <string name="urnetwork_workaround_subscription">सब्सक्रिप्शन URL</string>
     <string name="urnetwork_workaround_retry">सर्वर से कोड मांगें</string>
     <string name="urnetwork_workaround_code_body">ईमेल पर भेजा गया कोड दर्ज करें।</string>
-    <string name="urnetwork_workaround_code_sent">Code requested from the server.</string>
+    <string name="urnetwork_workaround_code_sent">सर्वर से कोड का अनुरोध किया गया।</string>
     <string name="urnetwork_workaround_declined">वर्कअराउंड रद्द किया गया। आप कोड फिर से मांग सकते हैं।</string>
     <string name="urnetwork_workaround_need_data">कम से कम एक तरीके के लिए डेटा दर्ज करें।</string>
     <string name="urnetwork_workaround_failed">सर्वर अनुरोध पूरा नहीं कर सका।</string>

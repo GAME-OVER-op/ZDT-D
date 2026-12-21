@@ -1250,7 +1250,6 @@ APatch: 10700+</string>
     <string name="sing_box_lx_error_install">Не вдалося встановити sing-box-lx: %1$s</string>
     <string name="sing_box_lx_error_remove">Не вдалося видалити sing-box-lx: %1$s</string>
     <string name="apps_list_desc_urnetwork">Локальний проксі, що підключає застосунки до розподіленої мережі URnetwork.</string>
-    <string name="urnetwork_tab_login">Вхід</string>
     <string name="urnetwork_tab_settings">Налаштування</string>
     <string name="urnetwork_login_title">Вхід у URnetwork</string>
     <string name="urnetwork_login_desc">Введіть e-mail для отримання одноразового коду.</string>
@@ -1258,21 +1257,12 @@ APatch: 10700+</string>
     <string name="urnetwork_code_label">Одноразовий код</string>
     <string name="urnetwork_send_code_button">Надіслати код</string>
     <string name="urnetwork_verify_button">Підтвердити</string>
-    <string name="urnetwork_logged_in">Ви увійшли</string>
-    <string name="urnetwork_jwt_set">Токен автентифікації збережено</string>
     <string name="urnetwork_code_sent">Код надіслано — перевірте e-mail</string>
     <string name="urnetwork_send_code_failed">Не вдалося надіслати код</string>
     <string name="urnetwork_verify_failed">Помилка перевірки</string>
     <string name="urnetwork_login_success">Вхід виконано успішно</string>
     <string name="urnetwork_login_required">Спочатку увійдіть до облікового запису URnetwork</string>
-    <string name="urnetwork_location_title">Розташування</string>
-    <string name="urnetwork_country_label">Країна (необов\'язково)</string>
-    <string name="urnetwork_region_label">Регіон (необов\'язково)</string>
-    <string name="urnetwork_city_label">Місто (необов\'язково)</string>
-    <string name="urnetwork_provider_id_label">ID провайдера (необов\'язково)</string>
-    <string name="urnetwork_share_title">Шарінг (режим провайдера)</string>
     <string name="urnetwork_share_enabled_label">Ділитися трафіком</string>
-    <string name="urnetwork_provider_addr_label">Адреса провайдера (:порт)</string>
     <string name="urnetwork_ports_title">Порти</string>
     <string name="urnetwork_proxy_port_label">Порт proxy-socks</string>
     <string name="urnetwork_t2s_port_label">Порт прозорого проксі</string>
@@ -2848,7 +2838,6 @@ APatch: 10700+</string>
     <string name="urnetwork_settings_disable_routing">Вимкнути маршрутизацію</string>
     <string name="urnetwork_settings_enable_routing">Увімкнути маршрутизацію</string>
     <string name="urnetwork_settings_country">Країна</string>
-    <string name="urnetwork_settings_address">Адреса: %1$s</string>
     <string name="urnetwork_error_prefix">Помилка: %1$s</string>
     <string name="urnetwork_setup_settings_title">Налаштування виходу</string>
     <string name="urnetwork_setup_settings_body">Виберіть параметри виходу перед встановленням URnetwork. Пізніше їх можна змінити в налаштуваннях сервісу.</string>

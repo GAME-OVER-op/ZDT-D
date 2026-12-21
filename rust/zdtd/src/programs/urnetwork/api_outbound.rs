@@ -2,7 +2,7 @@
 use anyhow::{Context, Result};
 
 use log::{info, warn};
-use std::{collections::BTreeSet, fs::{self, OpenOptions}, io::{Read, Write}, net::{TcpStream, ToSocketAddrs}, path::{Path}, time::{Duration, Instant}, sync::mpsc};
+use std::{collections::BTreeSet, fs::{self, OpenOptions}, io::{Read, Write}, net::{TcpStream, ToSocketAddrs}, path::{Path}, thread, time::{Duration, Instant}, sync::mpsc};
 
 
 use super::model::*;
@@ -39,7 +39,16 @@ pub(crate) fn select_working_api_proxy(raw: &str, log_path: &Path) -> Option<Str
         ),
     );
 
-    for chunk in candidates.chunks(API_PROXY_CHECK_PARALLEL.max(1)) {
+    for round in 0..API_PROXY_PROBE_ROUNDS {
+        if round > 0 {
+            append_log_line(log_path, "all candidates failed, retrying round");
+            thread::sleep(API_PROXY_PROBE_ROUND_PAUSE);
+            append_log_line(
+                log_path,
+                &format!("checking {} api_proxy candidate(s), round {}", candidates.len(), round + 1),
+            );
+        }
+        for chunk in candidates.chunks(API_PROXY_CHECK_PARALLEL.max(1)) {
         let (tx, rx) = mpsc::channel();
         let mut handles = Vec::new();
         for (idx, cand) in chunk.iter().cloned().enumerate() {
@@ -88,6 +97,7 @@ pub(crate) fn select_working_api_proxy(raw: &str, log_path: &Path) -> Option<Str
             );
             info!("urnetwork: selected api_proxy {}", mask_proxy_for_log(&cand.original));
             return Some(cand.original);
+        }
         }
     }
 
@@ -640,28 +650,66 @@ pub(crate) fn append_log_line(path: &Path, line: &str) {
 }
 
 
-static RESOLVED: std::sync::Mutex<Option<(String, Option<String>)>> = std::sync::Mutex::new(None);
+static RESOLVED: std::sync::Mutex<Option<(String, Option<String>, Instant)>> = std::sync::Mutex::new(None);
+
+/// How long a failed selection is remembered before the next resolve probes
+/// again: long enough not to re-probe on every daemon api request, short
+/// enough that an outbound that was merely not up yet (boot order) recovers
+/// on its own.
+const API_PROXY_NONE_TTL: Duration = Duration::from_secs(30);
+
+/// The probe can run while the outbound program is still binding its listen
+/// port, so one failed round is not proof of a dead outbound: repeat the whole
+/// round a few times before concluding "no outbound".
+const API_PROXY_PROBE_ROUNDS: usize = 3;
+const API_PROXY_PROBE_ROUND_PAUSE: Duration = Duration::from_millis(2500);
 
 /// Resolve the effective outbound for daemon API requests. Accepts the same
 /// input as Opera's -api-proxy: one proxy URL, several comma-separated URLs,
 /// an http(s) URL to a plain text proxy list, or an absolute local file path.
 /// Candidates are probed in parallel and the first working one wins; the
-/// result is memoized until the setting changes. None -> connect directly.
+/// result is memoized until the setting changes. A failed selection is
+/// memoized only briefly (API_PROXY_NONE_TTL), so an outbound that was not up
+/// yet does not poison the whole session. None -> connect directly.
 pub(crate) fn resolve_api_proxy() -> Option<String> {
     let trimmed = load_setting().api_proxy.trim().to_string();
     if trimmed.is_empty() {
         return None;
     }
     let mut guard = RESOLVED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((cached, selected)) = guard.as_ref() {
+    if let Some((cached, selected, at)) = guard.as_ref() {
         if cached == &trimmed {
-            return selected.clone();
+            match selected {
+                Some(s) => return Some(s.clone()),
+                None => {
+                    if at.elapsed() < API_PROXY_NONE_TTL {
+                        return None;
+                    }
+                }
+            }
         }
     }
-    let log_path = Path::new(URNETWORK_ROOT).join("log/api_proxy_check.log");
-    let selected = select_working_api_proxy(&trimmed, &log_path);
-    *guard = Some((trimmed, selected.clone()));
+    let selected = select_working_api_proxy(&trimmed, &log_path());
+    *guard = Some((trimmed, selected.clone(), Instant::now()));
     selected
+}
+
+/// A spawn always probes fresh: a memoized failure may only mean the outbound
+/// program was not up yet when it was probed, and starting proxy-socks
+/// without --api-proxy on a blocked network is fatal for the process.
+pub(crate) fn resolve_api_proxy_fresh() -> Option<String> {
+    let trimmed = load_setting().api_proxy.trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let selected = select_working_api_proxy(&trimmed, &log_path());
+    let mut guard = RESOLVED.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some((trimmed, selected.clone(), Instant::now()));
+    selected
+}
+
+fn log_path() -> std::path::PathBuf {
+    Path::new(URNETWORK_ROOT).join("log/api_proxy_check.log")
 }
 
 use super::settings::load_setting;

@@ -1,0 +1,17 @@
+--- a/socks/main.go
++++ b/socks/main.go
+@@ -539,6 +539,14 @@
+ 	providerID string,
+ ) ([]*connect.ProviderSpec, error) {
+ 
++	// With no explicit location, let the network choose an available exit.
++	// Stock proxy-socks otherwise prints a location list and refuses to start,
++	// which is unusable for a headless ZDT-D service.
++	if city == "" && country == "" && region == "" && providerID == "" {
++		fmt.Println("using best-available providers")
++		return []*connect.ProviderSpec{{BestAvailable: true}}, nil
++	}
++
+ 	if providerID != "" {
+ 		cid, err := connect.ParseId(providerID)
+ 		if err != nil {

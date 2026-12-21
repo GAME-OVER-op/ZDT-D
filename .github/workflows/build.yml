@@ -5321,6 +5321,9 @@ jobs:
           git -C "$SRC/sdk" apply "$PWD/scripts/ci/urnetwork-sdk-android.patch"
           # The optional provider status listener must never bind to the network.
           git -C "$SRC/sn" apply "$PWD/scripts/ci/urnetwork-provider-status.patch"
+          # Headless proxy-socks must fall back to best-available exits instead of
+          # printing a location list and refusing to start.
+          git -C "$SRC/proxy" apply "$PWD/scripts/ci/urnetwork-proxy-best-available.patch"
 
           test -n "${CC:-}" || { echo "::error::CC is not configured for proxy-socks cgo"; exit 1; }
           "$CC" --version | head -1

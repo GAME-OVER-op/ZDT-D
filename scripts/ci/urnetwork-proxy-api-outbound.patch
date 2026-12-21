@@ -1,5 +1,5 @@
 diff --git a/socks/main.go b/socks/main.go
-index c6fd718..678fb18 100644
+index c6fd718..b2bd31a 100644
 --- a/socks/main.go
 +++ b/socks/main.go
 @@ -8,6 +8,7 @@ import (
@@ -152,7 +152,7 @@ index c6fd718..678fb18 100644
 +	settings := &connect.ProxySettings{Network: "tcp", Address: net.JoinHostPort(host, port)}
 +	if parsed.User != nil {
 +		password, _ := parsed.User.Password()
-+		settings.Auth = &netproxy.Auth{Username: parsed.User.Username(), Password: password}
++		settings.Auth = &netproxy.Auth{User: parsed.User.Username(), Password: password}
 +	}
 +	return settings, nil
 +}

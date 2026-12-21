@@ -142,14 +142,22 @@ pub(in crate::api) fn handle(
                 if dns.iter().any(|d| !crate::common::network::is_ipv4(d)) {
                     anyhow::bail!("invalid URnetwork dns list");
                 }
-                let proxy = req.api_proxy.trim();
-                if !proxy.is_empty()
-                    && !(proxy.starts_with("http://")
-                        || proxy.starts_with("https://")
-                        || proxy.starts_with("socks5://")
-                        || proxy.starts_with("socks5h://"))
-                {
-                    anyhow::bail!("invalid URnetwork api proxy");
+                let proxy_raw = req.api_proxy.trim();
+                if !proxy_raw.is_empty() {
+                    // Same input contract as Opera's -api-proxy: proxy URLs
+                    // with a scheme, or absolute paths to local list files.
+                    for token in proxy_raw.split(|c: char| c == ',' || c.is_whitespace()) {
+                        let token = token.trim();
+                        if token.is_empty() {
+                            continue;
+                        }
+                        let with_scheme = ["http://", "https://", "socks5://", "socks5h://"]
+                            .iter()
+                            .any(|prefix| token.starts_with(prefix));
+                        if !with_scheme && !token.starts_with('/') {
+                            anyhow::bail!("invalid URnetwork api proxy: {token}");
+                        }
+                    }
                 }
                 let old = load_setting();
                 let location_changed = old.country.trim() != req.country.trim()

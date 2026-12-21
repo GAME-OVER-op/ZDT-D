@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 pub(super) const MODULE_DIR: &str = "/data/adb/modules/ZDT-D";
 pub(super) const WORKING_DIR: &str = "/data/adb/modules/ZDT-D/working_folder";
@@ -8,6 +9,16 @@ pub(super) const URNETWORK_ROOT: &str = "/data/adb/modules/ZDT-D/working_folder/
 pub(super) const ACTIVE_JSON: &str = "/data/adb/modules/ZDT-D/working_folder/urnetwork/active.json";
 pub(super) const PORT_JSON: &str = "/data/adb/modules/ZDT-D/working_folder/urnetwork/port.json";
 pub(super) const SETTING_JSON: &str = "/data/adb/modules/ZDT-D/working_folder/urnetwork/setting.json";
+
+// Outbound probing for daemon API requests (same scheme as Opera's -api-proxy).
+pub(crate) const API_PROXY_CHECK_TARGET_HOST: &str = "api.bringyour.com";
+pub(crate) const API_PROXY_CHECK_TARGET_PORT: u16 = 443;
+pub(crate) const API_PROXY_CHECK_PARALLEL: usize = 5;
+pub(crate) const API_PROXY_CHECK_TIMEOUT: Duration = Duration::from_secs(4);
+pub(crate) const API_PROXY_LIST_TXT: &str =
+    "/data/adb/modules/ZDT-D/working_folder/urnetwork/config/api_proxy_list.txt";
+pub(crate) const API_PROXY_LIST_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const API_PROXY_LIST_MAX_BYTES: usize = 1024 * 1024;
 
 pub(super) const APP_UID_USER: &str =
     "/data/adb/modules/ZDT-D/working_folder/urnetwork/app/uid/user_program";

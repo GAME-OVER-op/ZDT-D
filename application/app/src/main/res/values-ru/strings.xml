@@ -2859,6 +2859,9 @@ APatch: 10700+</string>
     <string name="urnetwork_workaround_declined">Обход отклонён. Можно повторить отправку кода.</string>
     <string name="urnetwork_workaround_need_data">Заполните данные хотя бы для одного выбранного способа.</string>
     <string name="urnetwork_workaround_failed">Сервер не смог выполнить запрос.</string>
+    <string name="urnetwork_api_proxy_title">Исходящий канал API (api_proxy)</string>
+    <string name="urnetwork_api_proxy_desc">SOCKS5/HTTP(S)-прокси, через который демон обращается к API URnetwork. Можно указать один URL прокси, несколько через запятую, URL текстового списка прокси или абсолютный путь к файлу списка на устройстве.</string>
+    <string name="urnetwork_api_proxy_invalid">Используйте URL прокси со схемой: http://, https://, socks5:// или socks5h://. Также http(s)-URL текстового списка или абсолютный локальный путь, начинающийся с /.</string>
     <string name="urnetwork_setup_installing">Установка и настройка URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork настроен</string>
     <string name="urnetwork_settings_title">Настройки URnetwork</string>
@@ -2868,8 +2871,7 @@ APatch: 10700+</string>
     <string name="urnetwork_sign_out_done">Вы вышли из аккаунта</string>
     <string name="urnetwork_exit_applied">Выбор точки выхода применён.</string>
     <string name="urnetwork_dns_label">DNS-серверы (tun2socks)</string>
-    <string name="urnetwork_api_proxy_label">Исходящий канал API (необязательно)</string>
-    <string name="urnetwork_api_proxy_hint">socks5://127.0.0.1:2080 или http://host:port. Используется для запросов к API URnetwork (вход, локации, аккаунт), если API заблокирован в вашей сети.</string>
+    <string name="urnetwork_api_proxy_hint">Формат: http://, https://, socks5:// или socks5h://[логин:пароль@]хост[:порт]. Несколько прокси разделяйте запятыми. Можно вставить http(s)-URL текстового списка или абсолютный локальный путь, например /sdcard/proxies.txt. Локальные файлы читаются при каждом запросе к API. Адреса без схемы не поддерживаются, кроме абсолютных путей к файлам. Если рабочий прокси не найден, демон подключается напрямую.</string>
     <string name="urnetwork_settings_exit">Выход через URnetwork: %1$s</string>
     <string name="urnetwork_settings_exit_connected">подключён</string>
     <string name="urnetwork_settings_exit_disconnected">отключён</string>

@@ -14,14 +14,17 @@ pub(super) fn api_client(timeout: Duration) -> Result<reqwest::blocking::Client>
     let mut builder = reqwest::blocking::Client::builder()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none());
-    let proxy = load_setting().api_proxy.trim().to_string();
-    if proxy.is_empty() {
-        // Never inherit environment proxies: the daemon must reach the API
-        // either directly or through the explicit outbound above.
-        builder = builder.no_proxy();
-    } else {
-        builder = builder
-            .proxy(reqwest::Proxy::all(&proxy).with_context(|| format!("invalid URnetwork api proxy: {proxy}"))?);
+    let proxy = super::api_outbound::resolve_api_proxy();
+    match proxy {
+        Some(url) => {
+            builder = builder
+                .proxy(reqwest::Proxy::all(&url).with_context(|| format!("invalid URnetwork api proxy: {url}"))?);
+        }
+        None => {
+            // Never inherit environment proxies: the daemon reaches the API
+            // either through the resolved outbound or directly.
+            builder = builder.no_proxy();
+        }
     }
     Ok(builder.build()?)
 }

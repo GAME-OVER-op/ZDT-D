@@ -1236,6 +1236,10 @@ private fun UrTechnicalCard(
   var noPortMapping by rememberSaveable(settings.noPortMapping) { mutableStateOf(settings.noPortMapping) }
   var dnsText by rememberSaveable(settings.dns) { mutableStateOf(settings.dns.joinToString(",")) }
   var apiProxyText by rememberSaveable(settings.apiProxy) { mutableStateOf(settings.apiProxy) }
+  val apiProxyTitle = stringResource(R.string.urnetwork_api_proxy_title)
+  val apiProxyDesc = stringResource(R.string.urnetwork_api_proxy_desc)
+  val apiProxyHint = stringResource(R.string.urnetwork_api_proxy_hint)
+  val apiProxyInvalid = stringResource(R.string.urnetwork_api_proxy_invalid)
 
   SettingsCard(
     title = stringResource(R.string.urnetwork_technical_title),
@@ -1244,7 +1248,15 @@ private fun UrTechnicalCard(
   ) {
     UrField(memory, { memory = it }, R.string.urnetwork_max_memory, busy)
     UrField(dnsText, { dnsText = it }, R.string.urnetwork_dns_label, busy)
-    UrField(apiProxyText, { apiProxyText = it }, R.string.urnetwork_api_proxy_label, busy)
+    ProxyOutboundCard(
+      value = apiProxyText,
+      onValueChange = { apiProxyText = it },
+      title = apiProxyTitle,
+      description = apiProxyDesc,
+      hint = apiProxyHint,
+      invalid = apiProxyInvalid,
+      enabled = !busy,
+    )
     SettingsSwitchCard(
       title = stringResource(R.string.urnetwork_allow_registration),
       body = stringResource(R.string.urnetwork_allow_registration_hint),

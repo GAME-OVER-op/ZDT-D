@@ -1,6 +1,7 @@
 pub const PROCESS_NAMES: &[&str] = &["proxy-socks", "urnetwork-provider"];
 
 mod api_proxy;
+pub(crate) mod api_outbound;
 pub(crate) mod auth;
 pub(crate) mod http;
 pub(crate) mod locations;

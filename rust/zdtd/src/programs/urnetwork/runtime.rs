@@ -359,7 +359,72 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
         "urnetwork: started apps={} proxy_port={} route={} t2s={} share={}",
         resolved_total, ports.proxy_port, setting.route_mode, needs_t2s, setting.share_enabled
     );
+    start_proxy_socks_watchdog();
     Ok(())
+}
+
+static WATCHDOG_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// proxy-socks exits on a failed api bootstrap, and on a blocked network that
+/// happens whenever the outbound was not reachable at spawn time (boot order,
+/// outbound restart) or when the outbound dies later. The service start probes
+/// a few rounds and then either spawns or leaves the process absent; this
+/// thread keeps retrying for as long as the service stays enabled, so a
+/// not-yet-up or restarted outbound brings proxy-socks back by itself. Every
+/// attempt probes fresh, so the process never comes back without the
+/// --api-proxy the setting promises.
+fn start_proxy_socks_watchdog() {
+    use std::sync::atomic::Ordering;
+    if WATCHDOG_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let started = std::thread::Builder::new()
+        .name("urnetwork-ps-watchdog".into())
+        .spawn(move || loop {
+            thread::sleep(Duration::from_secs(10));
+            if !load_enabled() {
+                WATCHDOG_RUNNING.store(false, Ordering::SeqCst);
+                break;
+            }
+            if !proxy_socks_pids().is_empty() {
+                continue;
+            }
+            let Some(jwt) = auth::network_token() else {
+                continue;
+            };
+            let ports = load_ports();
+            if ports.proxy_port == 0 {
+                continue;
+            }
+            let Ok(bin) = find_module_binary("proxy-socks") else {
+                continue;
+            };
+            let setting = load_setting();
+            let (country, region, city) = normalized_locations(&setting);
+            match spawn_proxy_socks(
+                &bin,
+                ports.proxy_port,
+                &jwt,
+                &country,
+                &region,
+                &city,
+                &setting.provider_id,
+                &log_dir().join("proxy-socks.log"),
+            ) {
+                Ok(pid) if pid > 0 => {
+                    info!("urnetwork: watchdog spawned proxy-socks pid={pid}");
+                }
+                Ok(_) => {
+                    info!("urnetwork: watchdog: outbound not reachable yet, keep waiting");
+                }
+                Err(e) => {
+                    warn!("urnetwork: watchdog spawn failed: {e:#}");
+                }
+            }
+        });
+    if started.is_err() {
+        WATCHDOG_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 const URNETWORK_NET_BASE: u32 = 0xC612_6600; // 198.18.102.0/30 pool

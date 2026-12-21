@@ -652,6 +652,11 @@ pub(crate) fn append_log_line(path: &Path, line: &str) {
 
 static RESOLVED: std::sync::Mutex<Option<(String, Option<String>, Instant)>> = std::sync::Mutex::new(None);
 
+/// Whether the api_proxy setting is present (independently of reachability).
+pub(crate) fn api_proxy_configured() -> bool {
+    !load_setting().api_proxy.trim().is_empty()
+}
+
 /// How long a failed selection is remembered before the next resolve probes
 /// again: long enough not to re-probe on every daemon api request, short
 /// enough that an outbound that was merely not up yet (boot order) recovers

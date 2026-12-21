@@ -39,6 +39,15 @@ pub(super) fn spawn_proxy_socks(
             info!("urnetwork: api bootstrap via {}", outbound);
             cmd.arg("--api-proxy").arg(outbound);
         }
+    } else if !super::api_outbound::api_proxy_configured() {
+        // No outbound configured: spawn as usual and let the patched client
+        // reach the api directly or through the alt carriers.
+    } else {
+        // The outbound is configured but no candidate answered: on a blocked
+        // network a spawn without --api-proxy is fatal for the process. Leave
+        // the process absent; the watchdog retries until the outbound is up.
+        info!("urnetwork: api_proxy configured but no working outbound yet -> waiting for it (watchdog will spawn)");
+        return Ok(0);
     }
     if !country.trim().is_empty() {
         cmd.arg("--country").arg(country.trim());

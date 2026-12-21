@@ -5324,6 +5324,9 @@ jobs:
           # Headless proxy-socks must fall back to best-available exits instead of
           # printing a location list and refusing to start.
           git -C "$SRC/proxy" apply "$PWD/scripts/ci/urnetwork-proxy-best-available.patch"
+          # The client's own api/platform bootstrap must be able to leave through a
+          # user-supplied socks5 outbound on networks where the api is blocked.
+          git -C "$SRC/proxy" apply "$PWD/scripts/ci/urnetwork-proxy-api-outbound.patch"
 
           test -n "${CC:-}" || { echo "::error::CC is not configured for proxy-socks cgo"; exit 1; }
           "$CC" --version | head -1

@@ -29,6 +29,16 @@ pub(super) fn spawn_proxy_socks(
     let mut cmd = Command::new(bin);
     cmd.env("JWT", jwt);
     cmd.arg("--addr").arg(format!("127.0.0.1:{}", port));
+    // proxy-socks dials the bringyour api itself; on a blocked network its
+    // bootstrap must leave through the same outbound the daemon uses. Only
+    // socks5 is supported by the patched client strategy.
+    if let Some(outbound) = super::api_outbound::resolve_api_proxy() {
+        let outbound = outbound.trim();
+        if outbound.starts_with("socks5://") || outbound.starts_with("socks5h://") {
+            info!("urnetwork: api bootstrap via {}", outbound);
+            cmd.arg("--api-proxy").arg(outbound);
+        }
+    }
     if !country.trim().is_empty() {
         cmd.arg("--country").arg(country.trim());
     }

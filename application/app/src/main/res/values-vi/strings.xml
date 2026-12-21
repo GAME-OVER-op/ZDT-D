@@ -292,6 +292,9 @@ Cập nhật mô-đun lên bản dựng đi kèm ứng dụng này?</string>
     <string name="setup_install_conflict_portguard_message">Mô-đun này có mức độ xung đột cao. Chức năng của mô-đun đã có sẵn trong ZDT-D.</string>
     <string name="setup_install_conflict_vpn_tether_message">Mô-đun này xung đột với ZDT-D. Chức năng của nó đã có sẵn trong ZDT-D. Hãy gỡ mô-đun xung đột.</string>
     <string name="setup_zygisk_install_title">Cài đặt Zygisk?</string>
+    <string name="setup_preserve_working_title">Chuyển cài đặt khi cập nhật</string>
+    <string name="setup_preserve_working_on">Cài đặt của bạn sẽ được chuyển sang phiên bản mới.</string>
+    <string name="setup_preserve_working_off">Cài đặt của bạn sẽ không được chuyển sang phiên bản mới.</string>
     <string name="setup_zygisk_install_short">Thành phần tùy chọn để ẩn giao diện</string>
     <string name="setup_zygisk_install_details_cd">Chi tiết Zygisk</string>
     <string name="setup_zygisk_install_details">Thành phần Zygisk được tích hợp trong trình cài đặt ZDT-D và được khuyên dùng nếu bạn muốn tăng cường bảo vệ trước các ứng dụng phân tích.

@@ -292,6 +292,9 @@ Atualizar o módulo para o build incluído neste aplicativo?</string>
     <string name="setup_install_conflict_portguard_message">Este módulo apresenta alto nível de conflito. Sua funcionalidade já está disponível no ZDT-D.</string>
     <string name="setup_install_conflict_vpn_tether_message">Este módulo entra em conflito com o ZDT-D. Sua funcionalidade já está disponível no ZDT-D. Remova o módulo conflitante.</string>
     <string name="setup_zygisk_install_title">Instalar Zygisk?</string>
+    <string name="setup_preserve_working_title">Transferir configurações na atualização</string>
+    <string name="setup_preserve_working_on">Suas configurações serão transferidas para a nova versão.</string>
+    <string name="setup_preserve_working_off">Suas configurações não serão transferidas para a nova versão.</string>
     <string name="setup_zygisk_install_short">Componente opcional para ocultar interfaces</string>
     <string name="setup_zygisk_install_details_cd">Detalhes do Zygisk</string>
     <string name="setup_zygisk_install_details">O componente Zygisk vem incluído no instalador do ZDT-D e é recomendado se você quiser proteção adicional contra aplicativos analisadores.

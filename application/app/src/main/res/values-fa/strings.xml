@@ -292,6 +292,9 @@
     <string name="setup_install_conflict_portguard_message">این ماژول تداخل زیادی دارد. قابلیت‌های آن از قبل در ZDT-D موجود است.</string>
     <string name="setup_install_conflict_vpn_tether_message">این ماژول با ZDT-D تداخل دارد. قابلیت آن از قبل در ZDT-D موجود است. لطفاً ماژول متعارض را حذف کنید.</string>
     <string name="setup_zygisk_install_title">Zygisk نصب شود؟</string>
+    <string name="setup_preserve_working_title">انتقال تنظیمات هنگام بهروزرسانی</string>
+    <string name="setup_preserve_working_on">تنظیمات شما به نسخه جدید منتقل میشوند.</string>
+    <string name="setup_preserve_working_off">تنظیمات شما به نسخه جدید منتقل نمیشوند.</string>
     <string name="setup_zygisk_install_short">مؤلفه اختیاری برای پنهان کردن رابط‌ها</string>
     <string name="setup_zygisk_install_details_cd">جزئیات Zygisk</string>
     <string name="setup_zygisk_install_details">مؤلفه Zygisk همراه نصب‌کننده ZDT-D ارائه می‌شود و اگر محافظت بیشتری در برابر برنامه‌های تحلیل‌گر می‌خواهید، توصیه می‌شود.

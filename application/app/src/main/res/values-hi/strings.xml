@@ -292,6 +292,9 @@ Magisk द्वारा बदलाव लागू करने के ल�
     <string name="setup_install_conflict_portguard_message">इस मॉड्यूल का विरोध स्तर बहुत अधिक है। इसकी कार्यक्षमता पहले से ZDT-D में उपलब्ध है।</string>
     <string name="setup_install_conflict_vpn_tether_message">यह मॉड्यूल ZDT-D से विरोध करता है। इसकी कार्यक्षमता पहले से ZDT-D में उपलब्ध है। कृपया परस्पर विरोधी मॉड्यूल हटाएँ।</string>
     <string name="setup_zygisk_install_title">Zygisk इंस्टॉल करें?</string>
+    <string name="setup_preserve_working_title">अपडेट पर सेटिंग्स स्थानांतरित करें</string>
+    <string name="setup_preserve_working_on">आपकी सेटिंग्स नए संस्करण में स्थानांतरित की जाएँगी।</string>
+    <string name="setup_preserve_working_off">आपकी सेटिंग्स नए संस्करण में स्थानांतरित नहीं की जाएँगी।</string>
     <string name="setup_zygisk_install_short">इंटरफ़ेस छिपाने का वैकल्पिक घटक</string>
     <string name="setup_zygisk_install_details_cd">Zygisk विवरण</string>
     <string name="setup_zygisk_install_details">Zygisk घटक ZDT-D इंस्टॉलर के साथ शामिल है और यदि आप विश्लेषक ऐप्स से अतिरिक्त सुरक्षा चाहते हैं तो इसकी अनुशंसा की जाती है।

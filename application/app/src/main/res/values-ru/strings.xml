@@ -618,6 +618,9 @@
     <string name="setup_install_conflict_portguard_message">Данный модуль имеет высокую конфликтность. Функционал данного модуля уже имеется в ZDT-D.</string>
     <string name="setup_install_conflict_vpn_tether_message">Данная функция этого модуля уже имеется в проекте ZDT-D, пожалуйста удалите конфликтный модуль.</string>
     <string name="setup_zygisk_install_title">Установить Zygisk?</string>
+    <string name="setup_preserve_working_title">Перенос настроек при обновлении</string>
+    <string name="setup_preserve_working_on">Ваши настройки будут перенесены в новую версию</string>
+    <string name="setup_preserve_working_off">Ваши настройки не будут перенесены в новую версию</string>
     <string name="setup_zygisk_install_short">Дополнительный компонент скрытия интерфейсов</string>
     <string name="setup_zygisk_install_details_cd">Описание Zygisk</string>
     <string name="setup_zygisk_install_details">Zygisk-компонент поставляется вместе с установщиком ZDT-D и рекомендуется к установке, если вы хотите получить дополнительную защиту устройства от анализаторов.

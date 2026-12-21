@@ -56,13 +56,10 @@ object RootBinaryComponentCatalog {
 internal fun selectUrnetworkForModuleInstall(
   selected: Set<String>,
   supportsArm64: Boolean,
-  isRussian: Boolean,
-  retain: Boolean,
-): Set<String> = when {
-  !supportsArm64 -> selected - RootBinaryComponentCatalog.urnetwork.id
-  retain -> selected + RootBinaryComponentCatalog.urnetwork.id
-  isRussian -> selected - RootBinaryComponentCatalog.urnetwork.id
-  else -> selected
+): Set<String> = if (supportsArm64) {
+  selected
+} else {
+  selected - RootBinaryComponentCatalog.urnetwork.id
 }
 
 enum class RootBinaryComponentStage {

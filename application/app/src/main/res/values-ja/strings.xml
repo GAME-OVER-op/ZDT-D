@@ -292,6 +292,9 @@ Magisk が変更を適用できるよう、端末を再起動してください�
     <string name="setup_install_conflict_portguard_message">このモジュールは競合度が高く、その機能はすでに ZDT-D で利用できます。</string>
     <string name="setup_install_conflict_vpn_tether_message">このモジュールは ZDT-D と競合します。この機能はすでに ZDT-D で利用できるため、競合するモジュールを削除してください。</string>
     <string name="setup_zygisk_install_title">Zygisk をインストールしますか？</string>
+    <string name="setup_preserve_working_title">更新時に設定を移行する</string>
+    <string name="setup_preserve_working_on">設定は新しいバージョンに移行されます。</string>
+    <string name="setup_preserve_working_off">設定は新しいバージョンに移行されません。</string>
     <string name="setup_zygisk_install_short">インターフェースを隠すオプションコンポーネント</string>
     <string name="setup_zygisk_install_details_cd">Zygisk の詳細</string>
     <string name="setup_zygisk_install_details">Zygisk コンポーネントは ZDT-D インストーラーに同梱されており、解析アプリからの追加保護が必要な場合に推奨されます。

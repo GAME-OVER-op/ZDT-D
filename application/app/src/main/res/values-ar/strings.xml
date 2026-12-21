@@ -292,6 +292,9 @@
     <string name="setup_install_conflict_portguard_message">هذه الوحدة ذات مستوى تعارض مرتفع. وظائفها متاحة بالفعل في ZDT-D.</string>
     <string name="setup_install_conflict_vpn_tether_message">تتعارض هذه الوحدة مع ZDT-D. وظائفها متاحة بالفعل في ZDT-D. يرجى إزالة الوحدة المتعارضة.</string>
     <string name="setup_zygisk_install_title">هل تريد تثبيت Zygisk؟</string>
+    <string name="setup_preserve_working_title">نقل الإعدادات عند التحديث</string>
+    <string name="setup_preserve_working_on">سيتم نقل إعداداتك إلى الإصدار الجديد.</string>
+    <string name="setup_preserve_working_off">لن يتم نقل إعداداتك إلى الإصدار الجديد.</string>
     <string name="setup_zygisk_install_short">مكوّن اختياري لإخفاء الواجهات</string>
     <string name="setup_zygisk_install_details_cd">تفاصيل Zygisk</string>
     <string name="setup_zygisk_install_details">يأتي مكوّن Zygisk مضمّنًا مع مثبّت ZDT-D، ويوصى به إذا كنت تريد حماية إضافية من تطبيقات التحليل.

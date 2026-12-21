@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -840,6 +841,9 @@ fun InstallModuleScreen(
   onRefreshConflicts: () -> Unit,
   onToggleConflictRemove: (String, Boolean) -> Unit,
   onRefreshZygiskInstallMarker: () -> Unit,
+  onRefreshPreserveWorkingFolder: () -> Unit,
+  preserveWorkingFolder: Boolean,
+  onTogglePreserveWorkingFolder: (Boolean) -> Unit,
   onRefreshInstallComponents: () -> Unit,
   onToggleInstallComponent: (String, Boolean) -> Unit,
   onToggleZygiskInstall: (Boolean) -> Unit,
@@ -887,6 +891,7 @@ fun InstallModuleScreen(
   LaunchedEffect(Unit) {
     onRefreshConflicts()
     onRefreshZygiskInstallMarker()
+    onRefreshPreserveWorkingFolder()
     onRefreshInstallComponents()
   }
 
@@ -1013,6 +1018,8 @@ fun InstallModuleScreen(
           onInstall = requestInstall,
           onReboot = onReboot,
           onToggleZygiskInstall = onToggleZygiskInstall,
+          preserveWorkingFolder = preserveWorkingFolder,
+          onTogglePreserveWorkingFolder = onTogglePreserveWorkingFolder,
           onToggleInstallComponent = onToggleInstallComponent,
           onToggleConflictRemove = onToggleConflictRemove,
           onShowInstallLog = { showInstallLog = true },
@@ -1050,11 +1057,17 @@ fun InstallModuleScreen(
             onToggle = onToggleZygiskInstall,
           )
 
+          if (setup.installedVersionName.isNotBlank() || setup.installedVersionCode != null) {
+            PreserveWorkingFolderCard(
+              enabled = preserveWorkingFolder,
+              onToggle = onTogglePreserveWorkingFolder,
+            )
+          }
+
           if (BuildConfig.USES_ONLINE_MODULE) {
             OnlineComponentSelectionCard(
               resolved = setup.installComponentsResolved,
               selected = setup.installSelectedComponents,
-              retainUrnetwork = setup.retainUrnetworkOnInstall,
               onToggle = onToggleInstallComponent,
             )
           }
@@ -1174,6 +1187,8 @@ private fun TabletInstallLayout(
   onInstall: () -> Unit,
   onReboot: () -> Unit,
   onToggleZygiskInstall: (Boolean) -> Unit,
+  preserveWorkingFolder: Boolean,
+  onTogglePreserveWorkingFolder: (Boolean) -> Unit,
   onToggleInstallComponent: (String, Boolean) -> Unit,
   onToggleConflictRemove: (String, Boolean) -> Unit,
   onShowInstallLog: () -> Unit,
@@ -1257,11 +1272,18 @@ private fun TabletInstallLayout(
             dense = true,
           )
 
+          if (setup.installedVersionName.isNotBlank() || setup.installedVersionCode != null) {
+            PreserveWorkingFolderCard(
+              enabled = preserveWorkingFolder,
+              onToggle = onTogglePreserveWorkingFolder,
+              dense = true,
+            )
+          }
+
           if (BuildConfig.USES_ONLINE_MODULE) {
             OnlineComponentSelectionCard(
               resolved = setup.installComponentsResolved,
               selected = setup.installSelectedComponents,
-              retainUrnetwork = setup.retainUrnetworkOnInstall,
               onToggle = onToggleInstallComponent,
               dense = true,
             )
@@ -2397,7 +2419,6 @@ private fun KsuApatchZygiskWarningCard() {
 private fun OnlineComponentSelectionCard(
   resolved: Boolean,
   selected: Set<String>,
-  retainUrnetwork: Boolean,
   onToggle: (String, Boolean) -> Unit,
   dense: Boolean = false,
 ) {
@@ -2507,7 +2528,6 @@ private fun OnlineComponentSelectionCard(
               ) {
                 Checkbox(
                   checked = checked,
-                  enabled = componentId != urnetwork.id || !retainUrnetwork,
                   onCheckedChange = { value -> onToggle(componentId, value) },
                 )
                 Text(
@@ -2527,6 +2547,59 @@ private fun OnlineComponentSelectionCard(
         }
       },
     )
+  }
+}
+
+@Composable
+private fun PreserveWorkingFolderCard(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+  dense: Boolean = false,
+) {
+  val accent = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+  Surface(
+    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(20.dp),
+    color = MaterialTheme.colorScheme.surface.copy(alpha = if (setupIsLightTheme()) 0.90f else 0.62f),
+    border = BorderStroke(1.dp, accent.copy(alpha = if (enabled) 0.30f else 0.16f)),
+    tonalElevation = 0.dp,
+    shadowElevation = 0.dp,
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = if (dense) 10.dp else 12.dp, vertical = if (dense) 7.dp else 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(if (dense) 8.dp else 10.dp),
+    ) {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Restore,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.padding(if (dense) 7.dp else 9.dp).size(if (dense) 18.dp else 20.dp),
+        )
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = stringResource(R.string.setup_preserve_working_title),
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = stringResource(
+            if (enabled) R.string.setup_preserve_working_on else R.string.setup_preserve_working_off,
+          ),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+        )
+      }
+      Switch(checked = enabled, onCheckedChange = onToggle)
+    }
   }
 }
 

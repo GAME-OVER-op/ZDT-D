@@ -20,6 +20,8 @@ interface ZdtdActions {
   fun refreshInstallConflicts()
   fun setInstallConflictMarked(modulePath: String, checked: Boolean)
   fun refreshZygiskInstallMarker()
+  fun refreshPreserveWorkingFolder()
+  fun setPreserveWorkingFolder(enabled: Boolean)
   fun refreshInstallComponentSelection()
   fun setInstallComponentSelected(componentId: String, selected: Boolean)
   fun requestSetInstallZygisk(enabled: Boolean)

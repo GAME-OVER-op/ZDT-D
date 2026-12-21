@@ -292,6 +292,9 @@ Modül bu uygulamayla birlikte gelen derlemeye güncellensin mi?</string>
     <string name="setup_install_conflict_portguard_message">Bu modülün çakışma düzeyi yüksektir. İşlevleri zaten ZDT-D’de mevcuttur.</string>
     <string name="setup_install_conflict_vpn_tether_message">Bu modül ZDT-D ile çakışır. İşlevi zaten ZDT-D’de mevcuttur. Lütfen çakışan modülü kaldırın.</string>
     <string name="setup_zygisk_install_title">Zygisk yüklensin mi?</string>
+    <string name="setup_preserve_working_title">Güncellemede ayarları taşı</string>
+    <string name="setup_preserve_working_on">Ayarlarınız yeni sürüme taşınacak.</string>
+    <string name="setup_preserve_working_off">Ayarlarınız yeni sürüme taşınmayacak.</string>
     <string name="setup_zygisk_install_short">İsteğe bağlı arayüz gizleme bileşeni</string>
     <string name="setup_zygisk_install_details_cd">Zygisk ayrıntıları</string>
     <string name="setup_zygisk_install_details">Zygisk bileşeni ZDT-D yükleyicisine dahildir ve analiz uygulamalarına karşı ek koruma istiyorsanız önerilir.

@@ -292,6 +292,9 @@
     <string name="setup_install_conflict_portguard_message">此模块冲突程度很高，其功能已在 ZDT-D 中提供。</string>
     <string name="setup_install_conflict_vpn_tether_message">此模块与 ZDT-D 冲突。其功能已在 ZDT-D 中提供。请移除冲突模块。</string>
     <string name="setup_zygisk_install_title">安装 Zygisk？</string>
+    <string name="setup_preserve_working_title">更新时迁移设置</string>
+    <string name="setup_preserve_working_on">您的设置将迁移到新版本。</string>
+    <string name="setup_preserve_working_off">您的设置不会迁移到新版本。</string>
     <string name="setup_zygisk_install_short">可选的接口隐藏组件</string>
     <string name="setup_zygisk_install_details_cd">Zygisk 详情</string>
     <string name="setup_zygisk_install_details">Zygisk 组件随 ZDT-D 安装程序提供。如果你希望增强对分析类应用的防护，建议安装。

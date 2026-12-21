@@ -292,6 +292,9 @@ Magisk가 변경 사항을 적용할 수 있도록 기기를 재부팅하세요.
     <string name="setup_install_conflict_portguard_message">이 모듈은 충돌 수준이 높습니다. 해당 기능은 이미 ZDT-D에서 사용할 수 있습니다.</string>
     <string name="setup_install_conflict_vpn_tether_message">이 모듈은 ZDT-D와 충돌합니다. 해당 기능은 이미 ZDT-D에서 제공되므로 충돌하는 모듈을 제거하세요.</string>
     <string name="setup_zygisk_install_title">Zygisk를 설치할까요?</string>
+    <string name="setup_preserve_working_title">업데이트 시 설정 전송</string>
+    <string name="setup_preserve_working_on">설정이 새 버전으로 전송됩니다.</string>
+    <string name="setup_preserve_working_off">설정이 새 버전으로 전송되지 않습니다.</string>
     <string name="setup_zygisk_install_short">인터페이스 숨김용 선택적 구성 요소</string>
     <string name="setup_zygisk_install_details_cd">Zygisk 세부 정보</string>
     <string name="setup_zygisk_install_details">Zygisk 구성 요소는 ZDT-D 설치 프로그램에 포함되어 있으며 분석 앱으로부터 추가 보호가 필요한 경우 권장됩니다.

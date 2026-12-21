@@ -2789,6 +2789,7 @@ Nguyên nhân còn lại có thể nằm ở phía daemon/API. Kiểm tra nhật
     <string name="urnetwork_workaround_declined">Đã hủy workaround. Bạn có thể gửi lại mã.</string>
     <string name="urnetwork_workaround_need_data">Nhập dữ liệu cho ít nhất một cách.</string>
     <string name="urnetwork_workaround_failed">Máy chủ không thể hoàn tất yêu cầu.</string>
+    <string name="urnetwork_connection_label">Kết nối tới nhà cung cấp</string>
     <string name="urnetwork_setup_installing">Đang cài đặt và cấu hình URnetwork...</string>
     <string name="urnetwork_setup_done">Đã cấu hình URnetwork</string>
     <string name="urnetwork_settings_title">Cài đặt URnetwork</string>

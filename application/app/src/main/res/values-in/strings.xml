@@ -2789,6 +2789,7 @@ Penyebab yang tersisa kemungkinan berada di sisi daemon/API. Periksa log daemon 
     <string name="urnetwork_workaround_declined">Workaround dibatalkan. Anda bisa mengirim ulang kode.</string>
     <string name="urnetwork_workaround_need_data">Isi data untuk minimal satu metode.</string>
     <string name="urnetwork_workaround_failed">Server gagal menyelesaikan permintaan.</string>
+    <string name="urnetwork_connection_label">Koneksi ke penyedia</string>
     <string name="urnetwork_setup_installing">Memasang dan mengonfigurasi URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork telah dikonfigurasi</string>
     <string name="urnetwork_settings_title">Pengaturan URnetwork</string>

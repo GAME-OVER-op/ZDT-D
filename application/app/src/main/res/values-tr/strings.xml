@@ -2789,6 +2789,7 @@ Kalan neden muhtemelen daemon/API tarafındadır. Kesin yazma hatası için daem
     <string name="urnetwork_workaround_declined">Çözüm iptal edildi. Kodu yeniden isteyebilirsiniz.</string>
     <string name="urnetwork_workaround_need_data">En az bir yöntem için veri girin.</string>
     <string name="urnetwork_workaround_failed">Sunucu isteği tamamlayamadı.</string>
+    <string name="urnetwork_connection_label">Sağlayıcılara bağlantı</string>
     <string name="urnetwork_setup_installing">URnetwork kuruluyor ve yapılandırılıyor...</string>
     <string name="urnetwork_setup_done">URnetwork yapılandırıldı</string>
     <string name="urnetwork_settings_title">URnetwork ayarları</string>

@@ -2789,6 +2789,7 @@ APatch：10700+</string>
     <string name="urnetwork_workaround_declined">已取消绕过。您可以重新发送验证码。</string>
     <string name="urnetwork_workaround_need_data">请至少填写一种方式的数据。</string>
     <string name="urnetwork_workaround_failed">服务器无法完成请求。</string>
+    <string name="urnetwork_connection_label">连接到提供商</string>
     <string name="urnetwork_setup_installing">正在安装和配置 URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork 配置完成</string>
     <string name="urnetwork_settings_title">URnetwork 设置</string>

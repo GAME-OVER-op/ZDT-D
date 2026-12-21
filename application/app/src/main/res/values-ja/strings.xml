@@ -2789,6 +2789,7 @@ ZDT-D を正しくインストールするには、metamodule が正常に動作
     <string name="urnetwork_workaround_declined">回避をキャンセルしました。コードを再送信できます。</string>
     <string name="urnetwork_workaround_need_data">選択した方法にデータを入力してください。</string>
     <string name="urnetwork_workaround_failed">サーバーがリクエストを完了できませんでした。</string>
+    <string name="urnetwork_connection_label">プロバイダーへの接続</string>
     <string name="urnetwork_setup_installing">URnetwork をインストールして設定しています...</string>
     <string name="urnetwork_setup_done">URnetwork の設定が完了しました</string>
     <string name="urnetwork_settings_title">URnetwork の設定</string>

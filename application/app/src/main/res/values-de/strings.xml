@@ -2790,6 +2790,7 @@ Die verbleibende Ursache liegt wahrscheinlich beim Daemon/der API. Prüfe die Da
     <string name="urnetwork_workaround_declined">Umgehung abgelehnt. Sie können den Code erneut anfordern.</string>
     <string name="urnetwork_workaround_need_data">Geben Sie Daten für mindestens eine Methode ein.</string>
     <string name="urnetwork_workaround_failed">Der Server konnte die Anfrage nicht abschließen.</string>
+    <string name="urnetwork_connection_label">Verbindung zu Anbietern</string>
     <string name="urnetwork_setup_installing">URnetwork wird installiert und konfiguriert...</string>
     <string name="urnetwork_setup_done">URnetwork konfiguriert</string>
     <string name="urnetwork_settings_title">URnetwork-Einstellungen</string>

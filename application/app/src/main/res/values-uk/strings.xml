@@ -2792,6 +2792,7 @@ APatch: 10700+</string>
     <string name="urnetwork_workaround_declined">Обхід відхилено. Можна повторити надсилання коду.</string>
     <string name="urnetwork_workaround_need_data">Введіть дані хоча б для одного способу.</string>
     <string name="urnetwork_workaround_failed">Сервер не зміг виконати запит.</string>
+    <string name="urnetwork_connection_label">Підключення до провайдерів</string>
     <string name="urnetwork_setup_installing">Встановлення та налаштування URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork налаштовано</string>
     <string name="urnetwork_settings_title">Налаштування URnetwork</string>

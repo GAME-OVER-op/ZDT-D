@@ -2790,6 +2790,7 @@ APatch: 10700+</string>
     <string name="urnetwork_workaround_declined">روش جایگزین لغو شد. می‌توانید دوباره کد بگیرید.</string>
     <string name="urnetwork_workaround_need_data">برای حداقل یک روش داده وارد کنید.</string>
     <string name="urnetwork_workaround_failed">سرور نتوانست درخواست را تکمیل کند.</string>
+    <string name="urnetwork_connection_label">اتصال به ارائهدهندگان</string>
     <string name="urnetwork_setup_installing">در حال نصب و پیکربندی URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork پیکربندی شد</string>
     <string name="urnetwork_settings_title">تنظیمات URnetwork</string>

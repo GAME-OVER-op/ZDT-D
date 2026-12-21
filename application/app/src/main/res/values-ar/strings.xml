@@ -2794,6 +2794,7 @@ APatch: ‏10700+</string>
     <string name="urnetwork_workaround_declined">تم إلغاء الالتفاف. يمكنك إعادة إرسال الرمز.</string>
     <string name="urnetwork_workaround_need_data">أدخل بيانات طريقة واحدة على الأقل.</string>
     <string name="urnetwork_workaround_failed">تعذّر على الخادم إكمال الطلب.</string>
+    <string name="urnetwork_connection_label">الاتصال بالمزودين</string>
     <string name="urnetwork_setup_installing">جارٍ تثبيت URnetwork وإعداده...</string>
     <string name="urnetwork_setup_done">تم إعداد URnetwork</string>
     <string name="urnetwork_settings_title">إعدادات URnetwork</string>

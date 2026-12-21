@@ -2790,6 +2790,7 @@ La causa restante probablemente está en el daemon/API. Revisa los registros del
     <string name="urnetwork_workaround_declined">Alternativa rechazada. Puede volver a solicitar el código.</string>
     <string name="urnetwork_workaround_need_data">Introduzca datos de al menos un método.</string>
     <string name="urnetwork_workaround_failed">El servidor no pudo completar la solicitud.</string>
+    <string name="urnetwork_connection_label">Conexión a proveedores</string>
     <string name="urnetwork_setup_installing">Instalando y configurando URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork configurado</string>
     <string name="urnetwork_settings_title">Ajustes de URnetwork</string>

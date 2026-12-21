@@ -2790,6 +2790,7 @@ ZDT-D को सही तरह इंस्टॉल करने के ल�
     <string name="urnetwork_workaround_declined">वर्कअराउंड रद्द किया गया। आप कोड फिर से मांग सकते हैं।</string>
     <string name="urnetwork_workaround_need_data">कम से कम एक तरीके के लिए डेटा दर्ज करें।</string>
     <string name="urnetwork_workaround_failed">सर्वर अनुरोध पूरा नहीं कर सका।</string>
+    <string name="urnetwork_connection_label">प्रदाताओं से कनेक्शन</string>
     <string name="urnetwork_setup_installing">URnetwork इंस्टॉल और कॉन्फ़िगर किया जा रहा है...</string>
     <string name="urnetwork_setup_done">URnetwork कॉन्फ़िगर हो गया</string>
     <string name="urnetwork_settings_title">URnetwork सेटिंग्स</string>

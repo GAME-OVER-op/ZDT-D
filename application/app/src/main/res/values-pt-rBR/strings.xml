@@ -2790,6 +2790,7 @@ O motivo restante provavelmente está no daemon/API. Verifique os logs do daemon
     <string name="urnetwork_workaround_declined">Contorno cancelado. Você pode reenviar o código.</string>
     <string name="urnetwork_workaround_need_data">Informe os dados de pelo menos um método.</string>
     <string name="urnetwork_workaround_failed">O servidor não conseguiu concluir a solicitação.</string>
+    <string name="urnetwork_connection_label">Conexão com provedores</string>
     <string name="urnetwork_setup_installing">Instalando e configurando a URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork configurada</string>
     <string name="urnetwork_settings_title">Configurações da URnetwork</string>

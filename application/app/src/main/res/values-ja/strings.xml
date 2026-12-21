@@ -1276,6 +1276,12 @@ ZDT-D を正しくインストールするには、metamodule が正常に動作
     <string name="urnetwork_ports_title">Ports</string>
     <string name="urnetwork_proxy_port_label">Proxy-socks port</string>
     <string name="urnetwork_t2s_port_label">Transparent proxy port</string>
+    <string name="urnetwork_route_mode_title">ルーティングモード</string>
+    <string name="urnetwork_route_mode_t2s">t2s (透過プロキシ)</string>
+    <string name="urnetwork_route_mode_tun2socks">tun2socks (VPN インターフェース)</string>
+    <string name="urnetwork_tun_label">VPN インターフェース</string>
+    <string name="urnetwork_tun_hint">tun2socks が使用する TUN インターフェース。</string>
+    <string name="urnetwork_t2s_web_port_label">Web パネルのポート</string>
     <string name="urnetwork_iface_mobile_label">Mobile interface (auto)</string>
     <string name="urnetwork_iface_wifi_label">Wi-Fi interface (auto)</string>
     <string name="apps_list_desc_tgwsproxy">Telegram MTProto → WebSocketプロキシユーティリティ。</string>

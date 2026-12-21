@@ -27,17 +27,28 @@ fn default_iface() -> String {
 }
 
 fn default_proxy_port() -> u16 {
-    19090
+    1945
 }
 fn default_provider_port() -> u16 {
-    19091
+    1946
 }
 fn default_t2s_port() -> u16 {
-    19092
+    1947
+}
+fn default_t2s_web_port() -> u16 {
+    1948
 }
 
 fn default_max_memory() -> String {
     "512mib".to_string()
+}
+
+fn default_route_mode() -> String {
+    "t2s".to_string()
+}
+
+fn default_tun() -> String {
+    "urtun0".to_string()
 }
 
 fn default_true() -> bool {
@@ -63,6 +74,9 @@ pub struct PortJson {
     /// Port where t2s listens (transparent redirect for selected apps).
     #[serde(default = "default_t2s_port")]
     pub t2s_port: u16,
+    /// Web UI port of the t2s instance (only used in t2s mode).
+    #[serde(default = "default_t2s_web_port")]
+    pub t2s_web_port: u16,
     #[serde(default = "default_iface")]
     pub iface_mobile: String,
     #[serde(default = "default_iface")]
@@ -76,6 +90,7 @@ impl Default for PortJson {
             provider_port: default_provider_port(),
             provider_status_enabled: false,
             t2s_port: default_t2s_port(),
+            t2s_web_port: default_t2s_web_port(),
             iface_mobile: default_iface(),
             iface_wifi: default_iface(),
         }
@@ -113,6 +128,12 @@ pub struct UrnetworkSetting {
     /// Disable the provider's port mapping.
     #[serde(default)]
     pub no_port_mapping: bool,
+    /// Routing backend: t2s (transparent proxy) or tun2socks (VPN interface).
+    #[serde(default = "default_route_mode")]
+    pub route_mode: String,
+    /// TUN interface name used in tun2socks mode.
+    #[serde(default = "default_tun")]
+    pub tun: String,
 }
 
 impl Default for UrnetworkSetting {
@@ -127,6 +148,8 @@ impl Default for UrnetworkSetting {
             max_memory: default_max_memory(),
             allow_client_registration: true,
             no_port_mapping: false,
+            route_mode: default_route_mode(),
+            tun: default_tun(),
         }
     }
 }

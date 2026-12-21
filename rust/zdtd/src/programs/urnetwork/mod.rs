@@ -12,7 +12,7 @@ mod storage;
 
 pub use api_proxy::start_if_enabled as start_if_enabled_with_api;
 pub use model::{PortJson, UrnetworkSetting};
-pub use runtime::{is_installed, is_running, proxy_socks_pids, provider_pids, start_if_enabled};
+pub use runtime::{is_installed, is_running, proxy_socks_pids, provider_pids, start_if_enabled, start_netd_profile_for_tun2socks, tun2socks_pids_exact};
 pub(crate) use runtime::protected_status_port;
 pub(crate) use runtime::start_if_enabled_with_settings;
 pub use settings::{load_ports, load_setting, save_ports, save_setting};

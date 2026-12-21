@@ -20,6 +20,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct LocationUi {
+    #[serde(rename = "location_id")]
     pub id: String,
     pub name: String,
     #[serde(rename = "country_code")]

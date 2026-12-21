@@ -499,6 +499,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app), ZdtdActions {
     if (p == "/api/blockedquic/apps" || p == "/api/proxyinfo/apps") return false
     if (p == "/api/programs/tor/apps") return true
     if (p.startsWith("/api/programs/operaproxy/apps/")) return true
+    if (p.startsWith("/api/programs/urnetwork/apps/")) return true
     return Regex("^/api/programs/[^/]+/profiles/[^/]+/apps/[^/]+$").matches(p)
   }
 

@@ -95,6 +95,10 @@ pub fn stop_services_and_restore_iptables() -> Result<()> {
     kill_exact_pids("hysteria2 client <profile config>", &crate::programs::hysteria2::main_pids_exact())?;
     kill_exact_pids("hysteria2 tun2socks --device tun://<profile tun>", &crate::programs::hysteria2::tun2socks_pids_exact())?;
     kill_exact_pids("tun2socks --device tun://<profile tun>", &crate::programs::tun2socks::main_pids_exact())?;
+    kill_exact_pids(
+        "urnetwork tun2socks --device tun://<tun>",
+        &crate::programs::urnetwork::tun2socks_pids_exact(),
+    )?;
 
     // IMPORTANT: do not stop plain substring/name matches for Tor.
     // Some Android systems have unrelated processes containing "tor".

@@ -245,6 +245,11 @@ pub fn start_full() -> Result<()> {
                 "hysteria2: ошибка запуска, запуск продолжен",
                 hysteria2::start_profiles_for_netd()
             );
+            start_netd_engine!(
+                "urnetwork tun2socks",
+                "URnetwork: ошибка запуска VPN, запуск продолжен",
+                urnetwork::start_netd_profile_for_tun2socks()
+            );
             let apply_started = Instant::now();
             let netd_result = crate::network::vpn::netd::start_profiles(vpn_profiles);
             log::info!(

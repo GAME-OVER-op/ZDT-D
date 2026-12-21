@@ -116,12 +116,26 @@ pub(in crate::api) fn handle(
                 "max_memory": setting.max_memory,
                 "allow_client_registration": setting.allow_client_registration,
                 "no_port_mapping": setting.no_port_mapping,
+                "route_mode": setting.route_mode,
+                "tun": setting.tun,
             }))
         }
         ("PUT", ["api", "programs", "urnetwork", "setting"]) => {
             let res = (|| -> Result<()> {
                 let req: UrnetworkSetting = serde_json::from_slice(body)
                     .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                match req.route_mode.trim() {
+                    "t2s" | "tun2socks" => {}
+                    other => anyhow::bail!("invalid URnetwork route_mode: {other}"),
+                }
+                if req.route_mode == "tun2socks" {
+                    let tun = req.tun.trim();
+                    if !crate::common::network::is_valid_ifname(tun)
+                        || crate::common::network::is_forbidden_tun_name(tun)
+                    {
+                        anyhow::bail!("invalid URnetwork tun name");
+                    }
+                }
                 save_setting(&req)?;
                 Ok(())
             })();
@@ -140,6 +154,7 @@ pub(in crate::api) fn handle(
                 "provider_port": ports.provider_port,
                 "provider_status_enabled": ports.provider_status_enabled,
                 "t2s_port": ports.t2s_port,
+                "t2s_web_port": ports.t2s_web_port,
                 "iface_mobile": ports.iface_mobile,
                 "iface_wifi": ports.iface_wifi,
             }))
@@ -148,10 +163,29 @@ pub(in crate::api) fn handle(
             let res = (|| -> Result<()> {
                 let req: PortJson = serde_json::from_slice(body)
                     .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                if req.proxy_port == 0 || req.t2s_port == 0 || req.t2s_web_port == 0
+                    || req.proxy_port == req.t2s_port || req.proxy_port == req.t2s_web_port
+                    || req.t2s_port == req.t2s_web_port
+                {
+                    anyhow::bail!("invalid or conflicting URnetwork ports");
+                }
                 if req.provider_status_enabled && (req.status_port().is_none()
-                    || req.provider_port == req.proxy_port || req.provider_port == req.t2s_port)
+                    || req.provider_port == req.proxy_port || req.provider_port == req.t2s_port
+                    || req.provider_port == req.t2s_web_port)
                 {
                     anyhow::bail!("invalid or conflicting URnetwork provider status port");
+                }
+                // Reject ports already owned by another tool before they are saved.
+                // Otherwise the next start would fail with the same conflict.
+                let external = crate::programs::ports::collect_used_ports_for_conflict_check_excluding_urnetwork()
+                    .unwrap_or_default();
+                for port in [req.proxy_port, req.t2s_port, req.t2s_web_port] {
+                    if external.contains(&port) {
+                        anyhow::bail!("port conflict detected: {port}");
+                    }
+                }
+                if req.provider_status_enabled && external.contains(&req.provider_port) {
+                    anyhow::bail!("port conflict detected: {}", req.provider_port);
                 }
                 save_ports(&req)?;
                 Ok(())

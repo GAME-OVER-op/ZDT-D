@@ -1,16 +1,28 @@
 use anyhow::{Context, Result};
 use log::{info, warn};
+use std::fs::{self, OpenOptions};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::Stdio;
+use std::thread;
+use std::time::Duration;
 
-use crate::common::apps::count_valid_uid_pairs;
+use crate::common::apps::{count_valid_uid_pairs, file_has_launch_marker};
 use crate::common::components::find_module_binary;
+use crate::common::network::{
+    configure_tun_addr, is_forbidden_tun_name, is_valid_ifname, wait_tun_link, NETID_URNETWORK,
+};
 use crate::common::process::{filter_live_pids, pgrep_full_regex, ps_ef_pids_where};
 use crate::iptables::{
     hotspot,
     iptables_port::{DpiTunnelOptions, ProtoChoice},
 };
-use crate::network::t2s::{apply_t2s_routing, spawn_t2s_proxy, T2sSpawnConfig};
+use crate::network::t2s::{
+    apply_t2s_routing, build_tun2socks_command, spawn_t2s_proxy, tun2socks_process_running, T2sSpawnConfig,
+};
+use crate::network::vpn::{netd::VpnNetdProfile, VpnNetdProfileSpec, VpnProfileCore};
 use crate::platform::android::pkg_uid::{self, Mode as UidMode, Sha256Tracker};
+use crate::programs::registry::ProgramId;
 use crate::settings;
 
 use super::auth;
@@ -127,6 +139,7 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
     let proxy_bin = find_module_binary("proxy-socks")?;
     let setting = load_setting();
     let ports = load_ports();
+    let vpn_mode = setting.route_mode.trim() == "tun2socks";
 
     // proxy-socks prints a location list and refuses to start when a requested
     // country/region/city is no longer known to the API. Clear stale selections
@@ -147,7 +160,12 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
             value.clear();
         }
     }
-    if ports.proxy_port == 0 || ports.t2s_port == 0 || ports.proxy_port == ports.t2s_port {
+    if ports.proxy_port == 0 || (!vpn_mode && (ports.t2s_port == 0
+        || ports.t2s_web_port == 0
+        || ports.proxy_port == ports.t2s_port
+        || ports.proxy_port == ports.t2s_web_port
+        || ports.t2s_port == ports.t2s_web_port))
+    {
         anyhow::bail!("urnetwork: invalid ports");
     }
 
@@ -169,7 +187,7 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
         .iter()
         .any(|p| crate::common::apps::file_has_launch_marker(Path::new(p)).unwrap_or(false));
     let hotspot_t2s = api_settings.hotspot_t2s_for_urnetwork();
-    let needs_t2s = resolved_total > 0 || hotspot_t2s;
+    let needs_t2s = !vpn_mode && (resolved_total > 0 || hotspot_t2s);
 
     if resolved_total == 0 && !has_launch_marker && !hotspot_t2s && !setting.share_enabled {
         warn!("urnetwork: no apps, no hotspot, no share -> skip start");
@@ -182,10 +200,11 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
     let mut check = vec![ports.proxy_port];
     if needs_t2s {
         check.push(ports.t2s_port);
+        check.push(ports.t2s_web_port);
     }
     let provider_status_port = if setting.share_enabled { ports.status_port() } else { None };
     if let Some(port) = provider_status_port {
-        if port == ports.proxy_port || port == ports.t2s_port {
+        if port == ports.proxy_port || port == ports.t2s_port || port == ports.t2s_web_port {
             anyhow::bail!("urnetwork: provider status port conflicts with another URnetwork port");
         }
         check.push(port);
@@ -235,7 +254,7 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
             listen_port: ports.t2s_port,
             socks_host: "127.0.0.1",
             socks_ports_csv: &socks_csv,
-            web_port: None,
+            web_port: Some(ports.t2s_web_port),
             program: "urnetwork",
             profile: "main",
             scope: "program/urnetwork",
@@ -273,8 +292,119 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
     }
 
     info!(
-        "urnetwork: started apps={} proxy_port={} t2s={} share={}",
-        resolved_total, ports.proxy_port, needs_t2s, setting.share_enabled
+        "urnetwork: started apps={} proxy_port={} route={} t2s={} share={}",
+        resolved_total, ports.proxy_port, setting.route_mode, needs_t2s, setting.share_enabled
     );
     Ok(())
+}
+
+const URNETWORK_NET_BASE: u32 = 0xC612_6600; // 198.18.102.0/30 pool
+const URNETWORK_TUN_WAIT: Duration = Duration::from_secs(20);
+const VPN_CORE: VpnProfileCore = VpnProfileCore::new(ProgramId::Urnetwork, NETID_URNETWORK);
+
+/// Build the VPN/netd profile for URnetwork's tun2socks routing mode.
+///
+/// proxy-socks is started by the regular URnetwork startup path; tun2socks is
+/// spawned here so the TUN interface exists before netd installs uid routes.
+pub fn start_netd_profile_for_tun2socks() -> Result<Vec<VpnNetdProfile>> {
+    let active: ActiveJson = match read_json(Path::new(ACTIVE_JSON)) {
+        Ok(value) => value,
+        Err(_) => return Ok(Vec::new()),
+    };
+    if !active.enabled || !is_installed() {
+        return Ok(Vec::new());
+    }
+    let setting = load_setting();
+    if setting.route_mode.trim() != "tun2socks" {
+        return Ok(Vec::new());
+    }
+    let tun = setting.tun.trim();
+    if !is_valid_ifname(tun) || is_forbidden_tun_name(tun) {
+        anyhow::bail!("urnetwork: invalid tun name");
+    }
+    let ports = load_ports();
+    if ports.proxy_port == 0 {
+        anyhow::bail!("urnetwork: invalid proxy port");
+    }
+
+    // The app lists are edited through three slots. netd manages one uid range
+    // set, so merge them into a single owned input/output pair.
+    let uid_in = Path::new(URNETWORK_ROOT).join("app/uid/netd_program");
+    let uid_out = Path::new(URNETWORK_ROOT).join("app/out/netd_program");
+    let mut merged = String::new();
+    for path in [APP_UID_USER, APP_UID_MOBILE, APP_UID_WIFI] {
+        if let Ok(text) = fs::read_to_string(path) {
+            merged.push_str(&text);
+            if !merged.ends_with('\n') {
+                merged.push('\n');
+            }
+        }
+    }
+    fs::write(&uid_in, merged.as_bytes()).with_context(|| "urnetwork merge uid inputs")?;
+    let tracker = Sha256Tracker::new(settings::SHARED_SHA_FLAG_FILE);
+    pkg_uid::unified_processing(UidMode::Default, &tracker, &uid_out, &uid_in)
+        .with_context(|| "urnetwork resolve netd uid")?;
+    let app_count = count_valid_uid_pairs(&uid_out).unwrap_or(0);
+    let has_marker = file_has_launch_marker(&uid_in).unwrap_or(false);
+    if app_count == 0 && !has_marker {
+        return Ok(Vec::new());
+    }
+
+    let netid = NETID_URNETWORK.0;
+    let (tun_address, cidr) = VPN_CORE.generated_tun_addr_and_cidr(URNETWORK_NET_BASE, netid)?;
+
+    let bin = find_module_binary("tun2socks")?;
+    let proxy = format!("socks5://127.0.0.1:{}", ports.proxy_port);
+    let log_path = log_dir().join("tun2socks.log");
+    truncate_file(&log_path)?;
+    if !tun2socks_process_running(&bin.to_string_lossy(), tun, &proxy) {
+        let logf = OpenOptions::new().create(true).write(true).truncate(true).open(&log_path)?;
+        let logf_err = logf.try_clone()?;
+        let mut cmd = build_tun2socks_command(&bin, tun, &proxy, "info", None, Path::new(URNETWORK_ROOT));
+        cmd.stdin(Stdio::null()).stdout(Stdio::from(logf)).stderr(Stdio::from(logf_err));
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = libc::setsid();
+                Ok(())
+            });
+        }
+        cmd.spawn().with_context(|| "spawn tun2socks for urnetwork")?;
+        thread::sleep(Duration::from_millis(150));
+    }
+    wait_tun_link(tun, URNETWORK_TUN_WAIT)?;
+    configure_tun_addr(tun, &tun_address)?;
+
+    crate::logging::user_info("URnetwork VPN: запуск");
+    Ok(vec![VPN_CORE.netd_profile(VpnNetdProfileSpec {
+        profile: "main".to_string(),
+        netid,
+        tun: tun.to_string(),
+        cidr,
+        gateway: None,
+        dns: Vec::new(),
+        app_list_path: uid_in,
+        app_out_path: uid_out,
+        endpoint_escape_ips: Vec::new(),
+    })])
+}
+
+/// PIDs of the tun2socks instance owned by URnetwork's tun2socks mode.
+pub fn tun2socks_pids_exact() -> Vec<i32> {
+    let setting = load_setting();
+    if setting.route_mode.trim() != "tun2socks" {
+        return Vec::new();
+    }
+    let tun = format!("tun://{}", setting.tun.trim());
+    let proxy = format!("socks5://127.0.0.1:{}", load_ports().proxy_port);
+    let mut pids = crate::common::process::pidof("tun2socks");
+    crate::common::process::filter_live_pids(&mut pids);
+    pids.into_iter()
+        .filter(|pid| {
+            let cmdline = crate::common::process::read_process_cmdline(*pid);
+            let args: Vec<&str> = cmdline.split_whitespace().collect();
+            let device = args.windows(2).find_map(|pair| (pair[0] == "--device").then_some(pair[1]));
+            let actual_proxy = args.windows(2).find_map(|pair| (pair[0] == "--proxy").then_some(pair[1]));
+            device == Some(tun.as_str()) && actual_proxy == Some(proxy.as_str())
+        })
+        .collect()
 }

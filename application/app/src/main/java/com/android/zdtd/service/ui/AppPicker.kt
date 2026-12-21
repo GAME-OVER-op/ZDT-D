@@ -223,6 +223,7 @@ private fun isRuntimeApplyAppListPath(path: String): Boolean {
   if (p == "/api/blockedquic/apps" || p == "/api/proxyinfo/apps") return false
   if (p == "/api/programs/tor/apps") return true
   if (p.startsWith("/api/programs/operaproxy/apps/")) return true
+  if (p.startsWith("/api/programs/urnetwork/apps/")) return true
   return Regex("^/api/programs/[^/]+/profiles/[^/]+/apps/[^/]+$").matches(p)
 }
 
@@ -348,6 +349,7 @@ internal fun AppPickerSheet(
   val programMihomoLabel = stringResource(R.string.apps_conflict_program_mihomo)
   val programMieruLabel = stringResource(R.string.apps_conflict_program_mieru)
   val programAmneziaWgLabel = stringResource(R.string.apps_conflict_program_amneziawg)
+  val programUrnetworkLabel = "URnetwork"
 
   fun slotLabel(slot: String): String = when (slot.lowercase(Locale.ROOT)) {
     "common" -> slotCommonLabel
@@ -375,11 +377,12 @@ internal fun AppPickerSheet(
     "mihomo" -> programMihomoLabel
     "mieru" -> programMieruLabel
     "amneziawg" -> programAmneziaWgLabel
+    "urnetwork" -> programUrnetworkLabel
     else -> programId
   }
 
   fun programGroup(programId: String): String? = when (programId) {
-    "operaproxy", "sing-box", "sing-box-lx", "hysteria2", "dpitunnel", "byedpi", "wireproxy", "tor", "myproxy", "myprogram", "openvpn", "tun2socks", "myvpn", "mihomo", "mieru", "amneziawg" -> "tunnel"
+    "operaproxy", "sing-box", "sing-box-lx", "hysteria2", "dpitunnel", "byedpi", "wireproxy", "tor", "myproxy", "myprogram", "openvpn", "tun2socks", "myvpn", "mihomo", "mieru", "amneziawg", "urnetwork" -> "tunnel"
     "nfqws", "nfqws2" -> "zapret"
     else -> null
   }

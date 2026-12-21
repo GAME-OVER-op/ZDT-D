@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common::network::{
     NETID_AMNEZIAWG, NETID_HYSTERIA2, NETID_MIERU, NETID_MIHOMO, NETID_MYVPN,
-    NETID_OPENVPN, NETID_SINGBOX, NETID_SINGBOX_LX, NETID_TUN2SOCKS,
+    NETID_OPENVPN, NETID_SINGBOX, NETID_SINGBOX_LX, NETID_TUN2SOCKS, NETID_URNETWORK,
 };
 
 use super::id::ProgramId;
@@ -264,9 +264,9 @@ pub static PROGRAMS: &[ProgramDescriptor] = &[
         id: ProgramId::Urnetwork, canonical_id: "urnetwork", api_id: "urnetwork", display_name: "URnetwork",
         working_dir: "urnetwork", state_file: "active.json", state_kind: StateKind::EnabledActive,
         profile_layout: ProfileLayout::None, eager_profile_dir: false, app_list_layout: AppListLayout::SingleSlots,
-        runtime_refresh: RuntimeRefreshKind::UidRouting,
-        capabilities: ProgramCapabilities::new(false, false, true, true, false),
-        netid_range: None, adjustable_port_base: None, process_name: Some("proxy-socks"),
+        runtime_refresh: RuntimeRefreshKind::UidRoutingAndVpnNetd,
+        capabilities: ProgramCapabilities::new(false, true, true, true, false),
+        netid_range: Some(NETID_URNETWORK), adjustable_port_base: None, process_name: Some("proxy-socks"),
         aliases: &["urnet"],
     },
 ];

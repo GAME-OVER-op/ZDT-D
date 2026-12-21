@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -46,15 +48,26 @@ import com.android.zdtd.service.R
 import com.android.zdtd.service.T2sPanelActivity
 import com.android.zdtd.service.ZdtdActions
 import com.android.zdtd.service.api.ApiModels
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.InetSocketAddress
+import java.net.Socket
 import org.json.JSONObject
 
 private const val URNETWORK_API = "/api/programs/urnetwork"
 
 private val UrBlue = Color(0xFF2A60FF)
 private val UrGreen = Color(0xFF31D70B)
+
+private suspend fun isUrWebPanelPortOpen(port: Int): Boolean = withContext(Dispatchers.IO) {
+  runCatching {
+    Socket().use { socket -> socket.connect(InetSocketAddress("127.0.0.1", port), 850) }
+    true
+  }.getOrDefault(false)
+}
 
 private enum class UrTab { CONNECT, LOCATIONS, APPS, SETTINGS }
 
@@ -68,6 +81,8 @@ private data class UrSettings(
   val maxMemory: String,
   val allowRegistration: Boolean,
   val noPortMapping: Boolean,
+  val routeMode: String,
+  val tun: String,
   private val providerAddr: String,
 ) {
   constructor(json: JSONObject) : this(
@@ -84,6 +99,8 @@ private data class UrSettings(
       true
     },
     noPortMapping = json.optBoolean("no_port_mapping"),
+    routeMode = json.optString("route_mode", "t2s").ifBlank { "t2s" },
+    tun = json.optString("tun", "urtun0").ifBlank { "urtun0" },
     providerAddr = json.optString("provider_addr"),
   )
 
@@ -96,6 +113,8 @@ private data class UrSettings(
     .put("max_memory", maxMemory.trim().ifBlank { "512mib" })
     .put("allow_client_registration", allowRegistration)
     .put("no_port_mapping", noPortMapping)
+    .put("route_mode", if (routeMode == "tun2socks") "tun2socks" else "t2s")
+    .put("tun", tun.trim().ifBlank { "urtun0" })
     .put("provider_addr", providerAddr)
 }
 
@@ -141,6 +160,7 @@ internal fun UrnetworkSection(
   var loadingPorts by remember { mutableStateOf(true) }
   var savingSettings by remember { mutableStateOf(false) }
   var savingPorts by remember { mutableStateOf(false) }
+  var webPanelChecking by remember { mutableStateOf(false) }
   var locations by remember { mutableStateOf(emptyList<UrLocation>()) }
   var providers by remember { mutableStateOf(emptyList<UrProvider>()) }
   var locationsLoading by remember { mutableStateOf(false) }
@@ -256,7 +276,10 @@ internal fun UrnetworkSection(
 
   LaunchedEffect(tab) {
     when (tab) {
-      UrTab.CONNECT.ordinal -> loadAccount()
+      UrTab.CONNECT.ordinal -> {
+        loadAccount()
+        if (locations.isEmpty()) loadLocations(null)
+      }
       UrTab.LOCATIONS.ordinal -> if (locations.isEmpty()) loadLocations(null)
       else -> Unit
     }
@@ -268,6 +291,29 @@ internal fun UrnetworkSection(
       checked = enabled,
       onCheckedChange = ::setEnabled,
     )
+
+    val webPort = ports?.optInt("t2s_web_port", 1948)?.takeIf { it in 1..65535 }
+    AnimatedVisibility(visible = enabled && (settings?.routeMode ?: "t2s") != "tun2socks" && webPort != null) {
+      UrWebPanelCard(port = webPort ?: 1948) {
+        if (webPanelChecking) return@UrWebPanelCard
+        val port = webPort ?: 1948
+        scope.launch {
+          webPanelChecking = true
+          val available = isUrWebPanelPortOpen(port)
+          webPanelChecking = false
+          if (available) {
+            context.startActivity(
+              Intent(context, T2sPanelActivity::class.java)
+                .putExtra(T2sPanelActivity.EXTRA_SCOPE, "program/urnetwork")
+                .putExtra(T2sPanelActivity.EXTRA_PORT, port)
+                .putExtra(T2sPanelActivity.EXTRA_TITLE, "urnetwork"),
+            )
+          } else {
+            notify(R.string.web_panel_unavailable)
+          }
+        }
+      }
+    }
 
     StrategicProfileTabs(
       tabs = listOf(
@@ -306,6 +352,7 @@ internal fun UrnetworkSection(
               busy = toggling || savingSettings,
               signIn = signIn,
               onOpenLocations = { tab = UrTab.LOCATIONS.ordinal },
+              locations = locations,
               onSave = ::saveSettings,
               onAuthorized = { settings = settings?.copy(authorized = true) },
               actions = actions,
@@ -377,7 +424,18 @@ internal fun UrnetworkSection(
             if (current == null) {
               UrLoadPanel(loadingPorts, ::loadPorts)
             } else {
-              UrPortsTab(current, savingPorts, onInvalidPort = { notify(R.string.invalid_port) }) { payload ->
+              UrPortsTab(
+                ports = current,
+                saving = savingPorts,
+                routeMode = settings?.routeMode ?: "t2s",
+                tun = settings?.tun ?: "urtun0",
+                onRouteChange = { mode, tunName ->
+                  settings?.let { currentSettings ->
+                    saveSettings(currentSettings.copy(routeMode = mode, tun = tunName))
+                  }
+                },
+                onInvalidPort = { notify(R.string.invalid_port) },
+              ) { payload ->
                 if (!savingPorts) {
                   savingPorts = true
                   actions.saveJsonData("$URNETWORK_API/ports", payload) { ok ->
@@ -402,7 +460,7 @@ private fun parseUrLocations(array: org.json.JSONArray?): List<UrLocation> {
   if (array == null) return emptyList()
   return (0 until array.length()).mapNotNull { index ->
     val row = array.optJSONObject(index) ?: return@mapNotNull null
-    val id = row.optString("location_id").trim()
+    val id = row.optString("location_id").ifBlank { row.optString("id") }.trim()
     if (id.isBlank()) return@mapNotNull null
     UrLocation(
       id = id,
@@ -448,10 +506,25 @@ private fun UrLoadPanel(loading: Boolean, onRetry: () -> Unit) {
 }
 
 @Composable
+private fun UrWebPanelCard(
+  port: Int,
+  onClick: () -> Unit,
+) {
+  SettingsCard(
+    title = stringResource(R.string.app_picker_t2s_panel_title),
+    body = stringResource(R.string.app_picker_t2s_panel_desc) + " · 127.0.0.1:$port",
+    icon = Icons.Filled.Public,
+    trailing = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+    onClick = onClick,
+  )
+}
+
+@Composable
 private fun UrConnectTab(
   settings: UrSettings,
   enabled: Boolean,
   running: Boolean,
+  locations: List<UrLocation>,
   account: JSONObject?,
   busy: Boolean,
   signIn: UrSignInForm,
@@ -477,6 +550,9 @@ private fun UrConnectTab(
       authorized = settings.authorized,
       running = running,
       selectedCountry = settings.country.ifBlank { settings.region }.ifBlank { settings.city },
+      locations = locations,
+      vpnMode = settings.routeMode == "tun2socks",
+      tun = settings.tun,
     )
 
     if (!settings.authorized) {
@@ -515,6 +591,9 @@ private fun UrMiniMap(
   authorized: Boolean,
   running: Boolean,
   selectedCountry: String,
+  locations: List<UrLocation>,
+  vpnMode: Boolean,
+  tun: String,
 ) {
   val accent = if (enabled && authorized) UrBlue else MaterialTheme.colorScheme.outline
   val globeFill = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -524,12 +603,24 @@ private fun UrMiniMap(
     enabled -> Color(0xFFF5C242)
     else -> accent
   }
-  val seed = selectedCountry.hashCode()
-  val primaryAngle = ((seed and 0x7fffffff) % 360) * (PI / 180f).toFloat()
-  val primary = Offset(
-    128f + cos(primaryAngle) * 74f,
-    128f + sin(primaryAngle) * 58f,
-  )
+
+  // Points are illustrative: their positions come from location names, never
+  // from geographic coordinates. They change together with the selected exit
+  // and the loaded location list, and animate to their new positions.
+  val pointNames = remember(locations, selectedCountry) {
+    val selected = locations.firstOrNull { location ->
+      selectedCountry.equals(location.name, ignoreCase = true) ||
+        selectedCountry.equals(location.countryCode, ignoreCase = true)
+    }
+    val rest = locations.filter { it != selected }.take(7)
+    buildList {
+      if (selected != null) add(selected.name)
+      rest.forEachIndexed { index, location -> add(location.name + "#" + index) }
+      if (isEmpty()) add("auto")
+    }
+  }
+  val phaseTarget = ((selectedCountry.hashCode() and 0x7fffffff) % 360) / 360f
+  val phase by animateFloatAsState(targetValue = phaseTarget, animationSpec = tween(700), label = "urGlobePhase")
 
   Card(
     modifier = Modifier.fillMaxWidth(),
@@ -553,7 +644,6 @@ private fun UrMiniMap(
           drawPath(urGlobePath, globeFill)
           drawPath(urGlobePath, accent.copy(alpha = 0.45f), style = Stroke(1f))
 
-          // Equator and meridian, like the official connect globe.
           drawLine(
             accent.copy(alpha = 0.45f),
             Offset(0f, 128f),
@@ -567,23 +657,22 @@ private fun UrMiniMap(
             style = Stroke(1f),
           )
 
-          // Decorative provider points. Their positions are illustrative, not geographic;
-          // the outline distinguishes states the way the official connect grid does.
-          if (enabled && authorized) {
-            drawCircle(statusColor, radius = 10f, center = primary, style = Stroke(1.5f))
-            drawCircle(statusColor, radius = 6f, center = primary)
-          } else {
-            drawCircle(accent.copy(alpha = 0.8f), radius = 6f, center = primary, style = Stroke(1.5f))
-          }
-          for (index in 1..4) {
-            val angle = (index * 61 * (PI / 180f)).toFloat()
-            val dot = Offset(128f + cos(angle) * 84f, 128f + sin(angle) * 70f)
-            drawCircle(
-              color = accent.copy(alpha = 0.55f),
-              radius = 4f,
-              center = dot,
-              style = Stroke(1.2f),
-            )
+          pointNames.forEachIndexed { index, name ->
+            val seed = name.hashCode() and 0x7fffffff
+            val angle = ((seed % 360) / 360f * 2f * PI + phase * 2f * PI).toFloat()
+            val radius = 34f + ((seed / 360) % 44).toFloat()
+            val point = Offset(128f + cos(angle) * radius, 128f + sin(angle) * radius * 0.78f)
+            val selectedPoint = index == 0 && selectedCountry.isNotBlank() && pointNames.size > 1
+            if (enabled && authorized) {
+              if (selectedPoint) {
+                drawCircle(statusColor, radius = 11f, center = point, style = Stroke(1.5f))
+                drawCircle(statusColor, radius = 6f, center = point)
+              } else {
+                drawCircle(statusColor.copy(alpha = 0.75f), radius = 4f, center = point)
+              }
+            } else {
+              drawCircle(accent.copy(alpha = 0.65f), radius = 4.5f, center = point, style = Stroke(1.2f))
+            }
           }
           drawContext.canvas.restore()
         }
@@ -604,6 +693,13 @@ private fun UrMiniMap(
           modifier = Modifier.weight(1f),
         )
         Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = accent)
+      }
+      if (vpnMode) {
+        Text(
+          text = stringResource(R.string.urnetwork_tun_label) + ": " + tun,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
     }
   }
@@ -891,21 +987,7 @@ private fun UrAppsTab(
   actions: ZdtdActions,
   snackHost: SnackbarHostState,
 ) {
-  val context = LocalContext.current
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    SettingsCard(
-      title = stringResource(R.string.app_picker_t2s_panel_title),
-      body = stringResource(R.string.app_picker_t2s_panel_desc),
-      icon = Icons.Outlined.Tune,
-      trailing = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-      onClick = {
-        context.startActivity(
-          Intent(context, T2sPanelActivity::class.java)
-            .putExtra(T2sPanelActivity.EXTRA_SCOPE, "program/urnetwork")
-            .putExtra(T2sPanelActivity.EXTRA_TITLE, "urnetwork"),
-        )
-      },
-    )
     NfqwsAppListsSection(pfx = URNETWORK_API, actions = actions, snackHost = snackHost, programs = programs)
   }
 }
@@ -914,28 +996,41 @@ private fun UrAppsTab(
 private fun UrPortsTab(
   ports: JSONObject,
   saving: Boolean,
+  routeMode: String,
+  tun: String,
+  onRouteChange: (String, String) -> Unit,
   onInvalidPort: () -> Unit,
   onSave: (JSONObject) -> Unit,
 ) {
-  val proxyPort = ports.optInt("proxy_port", 19090)
-  val t2sPort = ports.optInt("t2s_port", 19092)
-  val providerPort = ports.optInt("provider_port", 19091)
+  val proxyPort = ports.optInt("proxy_port", 1945)
+  val t2sPort = ports.optInt("t2s_port", 1947)
+  val t2sWebPort = ports.optInt("t2s_web_port", 1948)
+  val providerPort = ports.optInt("provider_port", 1946)
   val statusEnabled = ports.optBoolean("provider_status_enabled")
   val ifaceMobile = ports.optString("iface_mobile", "auto")
   val ifaceWifi = ports.optString("iface_wifi", "auto")
   var proxyText by rememberSaveable(proxyPort) { mutableStateOf(proxyPort.toString()) }
   var t2sText by rememberSaveable(t2sPort) { mutableStateOf(t2sPort.toString()) }
+  var webText by rememberSaveable(t2sWebPort) { mutableStateOf(t2sWebPort.toString()) }
   var providerText by rememberSaveable(providerPort) { mutableStateOf(providerPort.toString()) }
   var status by rememberSaveable(statusEnabled) { mutableStateOf(statusEnabled) }
   var mobile by rememberSaveable(ifaceMobile) { mutableStateOf(ifaceMobile) }
   var wifi by rememberSaveable(ifaceWifi) { mutableStateOf(ifaceWifi) }
+  var tunText by rememberSaveable(tun) { mutableStateOf(tun) }
+  val vpnMode = routeMode == "tun2socks"
 
   fun save() {
     val proxy = proxyText.trim().toIntOrNull()
     val t2s = t2sText.trim().toIntOrNull()
+    val web = webText.trim().toIntOrNull()
     val provider = if (status) providerText.trim().toIntOrNull() else providerPort
-    if (proxy == null || proxy !in 1..65535 || t2s == null || t2s !in 1..65535 || proxy == t2s ||
-      provider == null || (status && (provider !in 1024..65535 || provider == proxy || provider == t2s))
+    val used = mutableSetOf<Int>()
+    if (proxy != null) used.add(proxy)
+    if (!vpnMode && t2s != null) used.add(t2s)
+    if (!vpnMode && web != null) used.add(web)
+    if (proxy == null || proxy !in 1..65535 || used.size < (if (vpnMode) 1 else 3) ||
+      (!vpnMode && (t2s == null || t2s !in 1..65535 || web == null || web !in 1..65535)) ||
+      provider == null || (status && (provider !in 1024..65535 || provider in used))
     ) {
       onInvalidPort()
       return
@@ -943,7 +1038,8 @@ private fun UrPortsTab(
     onSave(
       JSONObject()
         .put("proxy_port", proxy)
-        .put("t2s_port", t2s)
+        .put("t2s_port", t2s ?: t2sPort)
+        .put("t2s_web_port", web ?: t2sWebPort)
         .put("provider_port", provider)
         .put("provider_status_enabled", status)
         .put("iface_mobile", mobile.trim())
@@ -953,9 +1049,50 @@ private fun UrPortsTab(
 
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     SettingsCategoryHeader(stringResource(R.string.urnetwork_settings_advanced))
-    SettingsCard(title = stringResource(R.string.urnetwork_ports_title), icon = Icons.Outlined.Tune) {
-      UrField(proxyText, { proxyText = it }, R.string.urnetwork_proxy_port_label, saving, KeyboardType.Number)
-      UrField(t2sText, { t2sText = it }, R.string.urnetwork_t2s_port_label, saving, KeyboardType.Number)
+    SettingsCard(
+      title = stringResource(R.string.urnetwork_route_mode_title),
+      body = if (vpnMode) stringResource(R.string.urnetwork_tun_hint) else null,
+      icon = Icons.Outlined.Router,
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving) { onRouteChange("t2s", tunText) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        RadioButton(selected = !vpnMode, onClick = { onRouteChange("t2s", tunText) }, enabled = !saving)
+        Text(stringResource(R.string.urnetwork_route_mode_t2s))
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving) { onRouteChange("tun2socks", tunText) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        RadioButton(selected = vpnMode, onClick = { onRouteChange("tun2socks", tunText) }, enabled = !saving)
+        Text(stringResource(R.string.urnetwork_route_mode_tun2socks))
+      }
+      AnimatedVisibility(visible = vpnMode) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          UrField(tunText, { tunText = it }, R.string.urnetwork_tun_label, saving)
+          Button(
+            onClick = { onRouteChange("tun2socks", tunText) },
+            enabled = !saving,
+            modifier = Modifier.align(Alignment.End),
+          ) { Text(stringResource(R.string.common_save)) }
+        }
+      }
+    }
+    if (vpnMode) {
+      SettingsCard(
+        title = stringResource(R.string.urnetwork_tun_label),
+        body = stringResource(R.string.urnetwork_tun_hint) + " " + tun,
+        icon = Icons.Outlined.Router,
+      )
+    } else {
+      SettingsCard(title = stringResource(R.string.urnetwork_ports_title), icon = Icons.Outlined.Tune) {
+        UrField(proxyText, { proxyText = it }, R.string.urnetwork_proxy_port_label, saving, KeyboardType.Number)
+        UrField(t2sText, { t2sText = it }, R.string.urnetwork_t2s_port_label, saving, KeyboardType.Number)
+        UrField(webText, { webText = it }, R.string.urnetwork_t2s_web_port_label, saving, KeyboardType.Number)
+      }
     }
     SettingsCard(
       title = stringResource(R.string.urnetwork_provider_status_enabled),

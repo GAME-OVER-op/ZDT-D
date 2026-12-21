@@ -1276,6 +1276,12 @@ Perlindungan tidak berfungsi dalam mode hotspot. Jika hotspot diaktifkan dan sin
     <string name="urnetwork_ports_title">Ports</string>
     <string name="urnetwork_proxy_port_label">Proxy-socks port</string>
     <string name="urnetwork_t2s_port_label">Transparent proxy port</string>
+    <string name="urnetwork_route_mode_title">Mode routing</string>
+    <string name="urnetwork_route_mode_t2s">t2s (proxy transparan)</string>
+    <string name="urnetwork_route_mode_tun2socks">tun2socks (antarmuka VPN)</string>
+    <string name="urnetwork_tun_label">Antarmuka VPN</string>
+    <string name="urnetwork_tun_hint">Antarmuka TUN yang digunakan tun2socks.</string>
+    <string name="urnetwork_t2s_web_port_label">Port panel web</string>
     <string name="urnetwork_iface_mobile_label">Mobile interface (auto)</string>
     <string name="urnetwork_iface_wifi_label">Wi-Fi interface (auto)</string>
     <string name="apps_list_desc_tgwsproxy">Utilitas proxy Telegram MTProto → WebSocket.</string>

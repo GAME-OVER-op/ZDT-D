@@ -1276,6 +1276,12 @@ APatch: ‏10700+</string>
     <string name="urnetwork_ports_title">Ports</string>
     <string name="urnetwork_proxy_port_label">Proxy-socks port</string>
     <string name="urnetwork_t2s_port_label">Transparent proxy port</string>
+    <string name="urnetwork_route_mode_title">وضع التوجيه</string>
+    <string name="urnetwork_route_mode_t2s">t2s (بروكسي شفاف)</string>
+    <string name="urnetwork_route_mode_tun2socks">tun2socks (واجهة VPN)</string>
+    <string name="urnetwork_tun_label">واجهة VPN</string>
+    <string name="urnetwork_tun_hint">واجهة TUN المستخدمة بواسطة tun2socks.</string>
+    <string name="urnetwork_t2s_web_port_label">منفذ لوحة الويب</string>
     <string name="urnetwork_iface_mobile_label">Mobile interface (auto)</string>
     <string name="urnetwork_iface_wifi_label">Wi-Fi interface (auto)</string>
     <string name="apps_list_desc_tgwsproxy">أداة وكيل Telegram MTProto ← WebSocket.</string>

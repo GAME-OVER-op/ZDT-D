@@ -72,7 +72,7 @@ pub(super) fn is_protectable_project_ipv4(ip: Ipv4Addr) -> bool {
 fn is_proxyinfo_project_vpn_owner(owner: &str) -> bool {
     matches!(
         owner.trim().to_ascii_lowercase().as_str(),
-        "openvpn" | "myvpn" | "tun2socks" | "tun2proxy" | "mihomo" | "mieru" | "amneziawg"
+        "openvpn" | "myvpn" | "tun2socks" | "tun2proxy" | "mihomo" | "mieru" | "amneziawg" | "urnetwork"
     )
 }
 

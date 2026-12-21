@@ -2210,6 +2210,7 @@ private fun deriveEditableAppPath(group: StudioAppGroup): String? {
   return when (program) {
     "tor" -> "/api/programs/tor/apps"
     "operaproxy" -> "/api/programs/operaproxy/apps/$kind"
+    "urnetwork" -> "/api/programs/urnetwork/apps/$kind"
     "nfqws", "nfqws2", "dpitunnel" -> profile?.let { "/api/programs/$program/profiles/$it/apps/$kind" }
     "byedpi" -> profile?.let { "/api/programs/$program/profiles/$it/apps/user" }
     "sing-box", "sing-box-lx", "hysteria2", "wireproxy", "myproxy", "myprogram", "mihomo", "mieru", "openvpn", "amneziawg", "tun2socks", "myvpn" ->

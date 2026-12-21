@@ -1276,6 +1276,12 @@ APatch：10700+</string>
     <string name="urnetwork_ports_title">Ports</string>
     <string name="urnetwork_proxy_port_label">Proxy-socks port</string>
     <string name="urnetwork_t2s_port_label">Transparent proxy port</string>
+    <string name="urnetwork_route_mode_title">路由模式</string>
+    <string name="urnetwork_route_mode_t2s">t2s（透明代理）</string>
+    <string name="urnetwork_route_mode_tun2socks">tun2socks（VPN 接口）</string>
+    <string name="urnetwork_tun_label">VPN 接口</string>
+    <string name="urnetwork_tun_hint">tun2socks 使用的 TUN 接口。</string>
+    <string name="urnetwork_t2s_web_port_label">Web 面板端口</string>
     <string name="urnetwork_iface_mobile_label">Mobile interface (auto)</string>
     <string name="urnetwork_iface_wifi_label">Wi-Fi interface (auto)</string>
     <string name="apps_list_desc_tgwsproxy">Telegram MTProto → WebSocket 代理工具。</string>

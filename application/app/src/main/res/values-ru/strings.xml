@@ -1317,6 +1317,12 @@ APatch: 10700+</string>
     <string name="urnetwork_ports_title">Порты</string>
     <string name="urnetwork_proxy_port_label">Порт proxy-socks</string>
     <string name="urnetwork_t2s_port_label">Порт прозрачного прокси</string>
+    <string name="urnetwork_route_mode_title">Способ маршрутизации</string>
+    <string name="urnetwork_route_mode_t2s">t2s (прозрачный прокси)</string>
+    <string name="urnetwork_route_mode_tun2socks">tun2socks (VPN-интерфейс)</string>
+    <string name="urnetwork_tun_label">VPN-интерфейс</string>
+    <string name="urnetwork_tun_hint">TUN-интерфейс, используемый tun2socks.</string>
+    <string name="urnetwork_t2s_web_port_label">Порт веб-панели</string>
     <string name="urnetwork_iface_mobile_label">Мобильный интерфейс (auto)</string>
     <string name="urnetwork_iface_wifi_label">Wi-Fi интерфейс (auto)</string>
     <string name="apps_list_desc_tgwsproxy">Утилита Telegram MTProto → WebSocket proxy.</string>

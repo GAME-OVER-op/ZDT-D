@@ -75,7 +75,6 @@ fun OptionalToolsScreen(
   bottomContentPadding: Dp = 0.dp,
 ) {
   var releasesTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-  val isRussian = rememberIsRussianAppLanguage()
   val urnetwork = RootBinaryComponentCatalog.urnetwork
   val eligibleReleases = remember { ToolReleaseCatalog.eligibleIds(ToolReleaseCatalog.currentAbi()) }
   var binaryVersions by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -150,7 +149,7 @@ fun OptionalToolsScreen(
       } else {
         daemonState?.installed ?: localState.installed
       }
-      if (isUrnetwork && (!spec.supportsDevice() || (isRussian && !installed))) return@forEach
+      if (isUrnetwork && !spec.supportsDevice()) return@forEach
       item(key = "component-${spec.id}") {
         GenericRootComponentCard(
           title = spec.displayName,

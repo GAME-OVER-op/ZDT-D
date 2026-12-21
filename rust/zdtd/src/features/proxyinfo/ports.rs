@@ -122,6 +122,29 @@ struct TorSetting {
 fn default_t2s_web_port() -> u16 {
     8001
 }
+
+fn collect_urnetwork_ports(out: &mut BTreeSet<u16>) -> Result<()> {
+    let active_path = crate::programs::registry::working_program_dir("urnetwork").join("active.json");
+    if !active_path.is_file() {
+        return Ok(());
+    }
+    let active: EnabledActive = read_json_file(&active_path).unwrap_or_default();
+    if !active.enabled {
+        return Ok(());
+    }
+    let ports = crate::programs::urnetwork::load_ports();
+    if ports.proxy_port > 0 {
+        out.insert(ports.proxy_port);
+    }
+    if ports.t2s_port > 0 {
+        out.insert(ports.t2s_port);
+    }
+    if ports.t2s_web_port > 0 {
+        out.insert(ports.t2s_web_port);
+    }
+    Ok(())
+}
+
 pub fn collect_protected_port_sets() -> Result<(BTreeSet<u16>, BTreeSet<u16>)> {
     let mut local = BTreeSet::new();
     let mut global = BTreeSet::new();
@@ -140,6 +163,7 @@ pub fn collect_protected_port_sets() -> Result<(BTreeSet<u16>, BTreeSet<u16>)> {
     collect_mihomo_ports(&mut local)?;
     collect_mieru_ports(&mut local)?;
     collect_tgwsproxy_ports(&mut local)?;
+    collect_urnetwork_ports(&mut local)?;
     if let Some(port) = crate::programs::urnetwork::protected_status_port() {
         local.insert(port);
     }

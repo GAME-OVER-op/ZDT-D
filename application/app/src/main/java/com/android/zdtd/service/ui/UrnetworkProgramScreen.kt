@@ -624,7 +624,7 @@ private fun UrConnectTab(
   busy: Boolean,
   signIn: UrSignInForm,
   onOpenLocations: () -> Unit,
-  onSave: (UrSettings, (Boolean) -> Unit) -> Unit,
+  onSave: (UrSettings, Boolean, (Boolean) -> Unit) -> Unit,
   onAuthorized: () -> Unit,
   onSignOut: () -> Unit,
   actions: ZdtdActions,
@@ -676,7 +676,7 @@ private fun UrConnectTab(
         icon = Icons.Outlined.Router,
         checked = settings.shareEnabled,
         enabled = !busy,
-        onCheckedChange = { next -> onSave(settings.copy(shareEnabled = next)) {} },
+        onCheckedChange = { next -> onSave(settings.copy(shareEnabled = next), true) {} },
       )
       UrAccountCard(account, onSignOut = onSignOut)
     }

@@ -188,6 +188,13 @@ pub(in crate::api) fn handle(
                     anyhow::bail!("port conflict detected: {}", req.provider_port);
                 }
                 save_ports(&req)?;
+                // proxyInfo rebuilds its port set from port.json on every
+                // refresh, so re-apply it immediately when services are running.
+                if services_running {
+                    if let Err(e) = crate::features::proxyinfo::refresh_runtime(true) {
+                        log::warn!("urnetwork: proxyInfo refresh after port change failed: {e:#}");
+                    }
+                }
                 Ok(())
             })();
             match res {

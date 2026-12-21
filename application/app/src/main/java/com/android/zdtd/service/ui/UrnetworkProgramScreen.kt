@@ -296,7 +296,7 @@ internal fun UrnetworkSection(
     }
   }
 
-  fun saveSettings(next: UrSettings, onDone: (Boolean) -> Unit = {}, notifyOnSuccess: Boolean = true) {
+  fun saveSettings(next: UrSettings, notifyOnSuccess: Boolean = true, onDone: (Boolean) -> Unit = {}) {
     if (savingSettings) return
     savingSettings = true
     val locationChanged = settings?.let { old ->

@@ -314,18 +314,45 @@ pub fn refresh_apps(program_name: &str, profile: Option<&str>, slot: &str) -> Re
             refresh_routing_by_uid_file(&output)
         }
         RuntimeRefreshKind::UidRoutingAndVpnNetd => {
-            let profile = profile.ok_or_else(|| anyhow::anyhow!("profile is required for {program_name}"))?;
-            let input = app_input_path(id, Some(profile), slot, program_name)?;
+            // URnetwork is a SingleSlots program without profiles; netd knows it
+            // under the fixed profile name "main" with a merged app list.
+            let profile_name: String = match profile {
+                Some(p) => p.to_string(),
+                None => {
+                    if id.descriptor().app_list_layout == AppListLayout::SingleSlots {
+                        "main".to_string()
+                    } else {
+                        anyhow::bail!("profile is required for {program_name}")
+                    }
+                }
+            };
+            let input = app_input_path(id, Some(&profile_name), slot, program_name)?;
             let output = uid_output_from_input(&input);
             rebuild_uid_file(&input, &output)?;
             let routing = refresh_routing_by_uid_file(&output)?;
             if slot == "common" || slot == "user" {
-                let _ = crate::network::vpn::netd::refresh_profile_users(
-                    id.canonical(),
-                    profile,
-                    &input,
-                    &output,
-                )?;
+                if id.descriptor().app_list_layout == AppListLayout::SingleSlots {
+                    // netd applies one merged uid range set built from all slots;
+                    // refreshing a single slot directly would drop the others.
+                    let root = program::working_program_root(id);
+                    let merged_in = root.join("app/uid/netd_program");
+                    let merged_out = root.join("app/out/netd_program");
+                    merge_slots_for_netd(&merged_in)?;
+                    rebuild_uid_file(&merged_in, &merged_out)?;
+                    let _ = crate::network::vpn::netd::refresh_profile_users(
+                        id.canonical(),
+                        &profile_name,
+                        &merged_in,
+                        &merged_out,
+                    )?;
+                } else {
+                    let _ = crate::network::vpn::netd::refresh_profile_users(
+                        id.canonical(),
+                        &profile_name,
+                        &input,
+                        &output,
+                    )?;
+                }
             }
             Ok(routing)
         }
@@ -366,6 +393,26 @@ fn refresh_vpn_netd_users(id: ProgramId, profile: &str) -> Result<()> {
     let app_in = root.join("app/uid/user_program");
     let app_out = root.join("app/out/user_program");
     let _ = crate::network::vpn::netd::refresh_profile_users(id.canonical(), profile, &app_in, &app_out)?;
+    Ok(())
+}
+
+/// Concatenate the three SingleSlots inputs into the merged netd input file,
+/// mirroring what `urnetwork::start_netd_profile_for_tun2socks` does at start.
+fn merge_slots_for_netd(merged_in: &Path) -> Result<()> {
+    let base = merged_in.parent().and_then(Path::parent).ok_or_else(|| anyhow::anyhow!("invalid netd app list path"))?;
+    let mut merged = String::new();
+    for slot in ["user_program", "mobile_program", "wifi_program"] {
+        if let Ok(text) = fs::read_to_string(base.join(slot)) {
+            merged.push_str(&text);
+            if !merged.ends_with('\n') {
+                merged.push('\n');
+            }
+        }
+    }
+    if let Some(parent) = merged_in.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(merged_in, merged.as_bytes())?;
     Ok(())
 }
 

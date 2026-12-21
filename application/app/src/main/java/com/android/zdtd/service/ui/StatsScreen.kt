@@ -189,6 +189,7 @@ fun StatsScreen(
         add(ProcRow("mihomo", "Mihomo", r?.mihomo ?: ApiModels.ProcAgg(), "mihomo", configuredEnabled = enabled("mihomo")))
         add(ProcRow("mieru", "mieru", r?.mieru ?: ApiModels.ProcAgg(), "mieru", configuredEnabled = enabled("mieru")))
         add(ProcRow("openvpn", "OpenVPN", r?.openVpn ?: ApiModels.ProcAgg(), "openvpn", configuredEnabled = enabled("openvpn")))
+        add(ProcRow("urnetwork", "URnetwork", r?.urnetwork ?: ApiModels.ProcAgg(), "urnetwork", configuredEnabled = enabled("urnetwork")))
         add(ProcRow("opera-proxy", "opera-proxy", r?.opera?.opera ?: ApiModels.ProcAgg(), "operaproxy", configuredEnabled = enabled("operaproxy")))
         add(ProcRow("opera-byedpi", "opera-ByeDPI", r?.opera?.byedpi ?: ApiModels.ProcAgg(), "operaproxy", "byedpi", configuredEnabled = enabled("operaproxy")))
         add(ProcRow("sing-box", "sing-box", r?.singBox ?: ApiModels.ProcAgg(), "sing-box", configuredEnabled = enabled("sing-box")))

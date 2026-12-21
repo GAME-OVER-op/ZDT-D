@@ -3,12 +3,12 @@ use std::{path::Path, thread, time::Duration};
 
 use super::process_state;
 
-fn reap_pid_if_child(pid: i32) {
+/// Reap a zombie child of this process (WNOHANG). Safe to call for any pid:
+/// waitpid on a non-child simply fails. Never reap globally (waitpid(-1)):
+/// parallel stop/status queries rely on owning each child's status.
+pub fn reap_child(pid: i32) {
     let mut status = 0;
     unsafe {
-        // Target only the service PID. Never use waitpid(-1): shutdown runs
-        // several process queries in parallel and a global reaper could steal
-        // another command's child status.
         let _ = libc::waitpid(pid, &mut status, libc::WNOHANG);
     }
 }
@@ -19,7 +19,7 @@ fn pid_alive_for_stop(pid: i32) -> bool {
     }
     match process_state(pid) {
         Some('Z' | 'X' | 'x') => {
-            reap_pid_if_child(pid);
+            reap_child(pid);
             false
         }
         Some(_) => true,

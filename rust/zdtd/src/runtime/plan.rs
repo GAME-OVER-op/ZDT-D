@@ -6,7 +6,7 @@ use crate::{
     programs::registry::ProgramId,
     programs::{
         amneziawg, dnscrypt, hysteria2, mieru, mihomo, myvpn, openvpn, singbox,
-        singbox::lx as singbox_lx, tgwsproxy, tun2socks,
+        singbox::lx as singbox_lx, tgwsproxy, tun2socks, urnetwork,
     },
     settings::ApiSettings,
 };
@@ -95,6 +95,7 @@ impl RuntimePlan {
         vpn_tun_claims.extend(singbox_vpn.tun_claims);
         vpn_tun_claims.extend(singbox_lx_vpn.tun_claims);
         vpn_tun_claims.extend(hysteria2::enabled_tun_claims());
+        vpn_tun_claims.extend(urnetwork::enabled_tun_claims());
 
         // OpenVPN CIDRs are still intentionally absent, matching the previous validator.
         let mut vpn_cidr_claims = Vec::new();
@@ -106,6 +107,7 @@ impl RuntimePlan {
         vpn_cidr_claims.extend(singbox_vpn.cidr_claims);
         vpn_cidr_claims.extend(singbox_lx_vpn.cidr_claims);
         vpn_cidr_claims.extend(hysteria2::enabled_cidr_claims());
+        vpn_cidr_claims.extend(urnetwork::enabled_cidr_claims());
 
         Self {
             api_settings,

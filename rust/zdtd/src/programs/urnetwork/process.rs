@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Result};
 use log::info;
 use std::path::Path;
 use std::process::Command;
@@ -7,6 +7,7 @@ use crate::common::process::{LogMode, spawn_detached_logged};
 
 use super::auth::state_dir;
 use super::model::UrnetworkSetting;
+use super::runtime::{provider_pids, proxy_socks_pids};
 
 pub(super) fn spawn_proxy_socks(
     bin: &Path,
@@ -18,6 +19,13 @@ pub(super) fn spawn_proxy_socks(
     provider_id: &str,
     log_path: &Path,
 ) -> Result<u32> {
+    // Never spawn a second instance over a live one: the new process would
+    // lose the port bind race and provider state must stay single-instance.
+    let existing = proxy_socks_pids();
+    if !existing.is_empty() {
+        info!("urnetwork: proxy-socks already running pid={}, keep it", existing[0]);
+        return Ok(existing[0] as u32);
+    }
     let mut cmd = Command::new(bin);
     cmd.env("JWT", jwt);
     cmd.arg("--addr").arg(format!("127.0.0.1:{}", port));
@@ -56,6 +64,11 @@ pub(super) fn spawn_provider(
     setting: &UrnetworkSetting,
     log_path: &Path,
 ) -> Result<u32> {
+    let existing = provider_pids();
+    if !existing.is_empty() {
+        info!("urnetwork: provider already running pid={}, keep it", existing[0]);
+        return Ok(existing[0] as u32);
+    }
     let state = state_dir();
     let mut cmd = Command::new(bin);
     cmd.env("HOME", &state)

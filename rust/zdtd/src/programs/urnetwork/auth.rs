@@ -68,6 +68,27 @@ pub(crate) fn is_authorized() -> bool {
     network_token().is_some()
 }
 
+/// Remove the stored token (current and legacy layouts). The official client
+/// also signs the session out server-side; the CLI stack has no such endpoint,
+/// so dropping the local token is the supported path here.
+pub(crate) fn sign_out() -> Result<()> {
+    let current = state_dir().join("jwt");
+    let legacy = legacy_state_dir().join("jwt");
+    let mut removed = false;
+    if current.is_file() {
+        fs::remove_file(&current).context("remove URnetwork token")?;
+        removed = true;
+    }
+    if legacy.is_file() {
+        let _ = fs::remove_file(&legacy);
+        removed = true;
+    }
+    if !removed {
+        bail!("URnetwork is not signed in");
+    }
+    Ok(())
+}
+
 fn valid_token(token: &str, now: u64) -> bool {
     // This is an expiry/format check, not signature verification. Only a token
     // returned by the HTTPS verification endpoint is persisted by zdtd.
@@ -117,11 +138,7 @@ fn validate_email(email: &str) -> Result<&str> {
 }
 
 fn request(action: &str, payload: Value) -> Result<Value> {
-    let response = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?
+    let response = super::http::api_client(Duration::from_secs(12))?
         .post(format!("{AUTH_ORIGIN}/auth/{action}"))
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(payload.to_string())

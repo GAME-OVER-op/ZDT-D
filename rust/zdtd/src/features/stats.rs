@@ -58,6 +58,8 @@ pub struct StatusReport {
     pub mieru: UsageAgg,
     pub tgwsproxy: UsageAgg,
     pub urnetwork: UsageAgg,
+    pub urnetwork_proxy_count: u32,
+    pub urnetwork_provider_count: u32,
     pub tun2proxy: UsageAgg, // combined tun2socks/tun2proxy helper processes
     pub tor: UsageAgg,
     pub t2s: UsageAgg,       // t2s used by opera-proxy, sing-box, wireproxy and tor
@@ -171,7 +173,13 @@ fn collect_status_inner(wanted: Option<&[ProgramId]>) -> Result<StatusReport> {
     let mihomo_tun2socks_pids = if want(ProgramId::Mihomo) { mihomo_tun2socks_pids() } else { Vec::new() };
     let mieru_pids = if want(ProgramId::Mieru) { mieru_pids() } else { Vec::new() };
     let tgwsproxy_pids = if want(ProgramId::TgwsProxy) { pidof_program(ProgramId::TgwsProxy) } else { Vec::new() };
-    let urnetwork_pids = if want(ProgramId::Urnetwork) { urnetwork_pids() } else { Vec::new() };
+    let urnetwork_proxy_pids = if want(ProgramId::Urnetwork) { crate::programs::urnetwork::proxy_socks_pids() } else { Vec::new() };
+    let urnetwork_provider_pids = if want(ProgramId::Urnetwork) { crate::programs::urnetwork::provider_pids() } else { Vec::new() };
+    let mut urnetwork_pids = urnetwork_proxy_pids.clone();
+    urnetwork_pids.extend(urnetwork_provider_pids.iter().copied());
+    urnetwork_pids.sort_unstable();
+    urnetwork_pids.dedup();
+    let urnetwork_pids: Vec<u32> = urnetwork_pids.into_iter().filter_map(|p| u32::try_from(p).ok()).collect();
     let mieru_tun2proxy_pids = if want(ProgramId::Mieru) { mieru_tun2proxy_pids() } else { Vec::new() };
     let mut tun2proxy_pids = Vec::new();
     tun2proxy_pids.extend(tun2socks_pids.iter().copied());
@@ -257,6 +265,10 @@ fn collect_status_inner(wanted: Option<&[ProgramId]>) -> Result<StatusReport> {
         mieru: agg_from_map(&mieru_pids, &usage),
         tgwsproxy: agg_from_map(&tgwsproxy_pids, &usage),
         urnetwork: agg_from_map(&urnetwork_pids, &usage),
+        // proxy-socks (client) and urnetwork-provider (share) are reported
+        // separately: share-only runs must not look like a connected client.
+        urnetwork_proxy_count: urnetwork_proxy_pids.len() as u32,
+        urnetwork_provider_count: urnetwork_provider_pids.len() as u32,
         tun2proxy: agg_from_map(&tun2proxy_pids, &usage),
         tor: agg_from_map(&tor_pids, &usage),
         t2s: agg_from_map(&t2s_all_pids, &usage),
@@ -268,6 +280,7 @@ fn collect_status_inner(wanted: Option<&[ProgramId]>) -> Result<StatusReport> {
     })
 }
 
+/// Combined URnetwork pid set (proxy-socks + provider), deduplicated.
 fn urnetwork_pids() -> Vec<u32> {
     let mut pids: Vec<u32> = crate::programs::urnetwork::proxy_socks_pids()
         .into_iter()

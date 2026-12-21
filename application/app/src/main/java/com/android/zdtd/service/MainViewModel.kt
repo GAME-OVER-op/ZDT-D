@@ -8294,6 +8294,19 @@ private fun shQuote(s: String): String {
     }
   }
 
+  override fun saveJsonResult(path: String, obj: JSONObject, onDone: (JSONObject) -> Unit) {
+    launchIO {
+      val result = runCatching { api.putJsonResult(path, obj) }.getOrElse { error ->
+        JSONObject().put("ok", false).put("error", error.message ?: "")
+      }
+      if (!result.optBoolean("ok")) {
+        val detail = result.optString("error").trim()
+        log("ERR", if (detail.isBlank()) "$path: save failed" else "$path: save failed — $detail")
+      }
+      withContext(Dispatchers.Main.immediate) { onDone(result) }
+    }
+  }
+
   override fun postJsonData(path: String, obj: JSONObject, onDone: (Boolean) -> Unit) {
     launchIO {
       val result = runCatching { api.postJsonData(path, obj) }
@@ -8547,7 +8560,7 @@ override fun applyStrategicVariant(programId: String, profile: String, file: Str
     val wireproxyProfiles = fetchHotspotWireproxyProfiles()
     val programs = runCatching { api.getPrograms() }.getOrDefault(emptyList())
     val energySaver = fetchEnergySaverState()
-    val proxyIds = setOf("operaproxy", "singbox", "sing-box", "singbox-lx", "sing-box-lx", "wireproxy")
+    val proxyIds = setOf("operaproxy", "urnetwork", "singbox", "sing-box", "singbox-lx", "sing-box-lx", "wireproxy")
     val vpnIds = setOf("openvpn", "amneziawg", "mihomo", "mieru")
     val proxyPrograms = programs.filter { it.id in proxyIds || (it.id == "sing-box") }
     val vpnPrograms = programs.filter { it.id in vpnIds }
@@ -8668,7 +8681,7 @@ override fun applyStrategicVariant(programId: String, profile: String, file: Str
             if (singboxLxProfiles != null) next = next.copy(hotspotSingboxLxProfiles = singboxLxProfiles)
             if (wireproxyProfiles != null) next = next.copy(hotspotWireproxyProfiles = wireproxyProfiles)
             if (programs != null) {
-              val proxyIds = setOf("operaproxy", "singbox", "sing-box", "singbox-lx", "sing-box-lx", "wireproxy")
+              val proxyIds = setOf("operaproxy", "urnetwork", "singbox", "sing-box", "singbox-lx", "sing-box-lx", "wireproxy")
               val vpnIds = setOf("openvpn", "amneziawg", "mihomo", "mieru")
               next = next.copy(
                 hotspotProxyPrograms = programs.filter { it.id in proxyIds },

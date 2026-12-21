@@ -609,7 +609,7 @@ fn collect_defined_urnetwork_ports() -> BTreeSet<u16> {
         return used;
     }
     let ports = crate::programs::urnetwork::load_ports();
-    for p in [ports.proxy_port, ports.t2s_port] {
+    for p in [ports.proxy_port, ports.t2s_port, ports.t2s_web_port] {
         if p > 0 {
             used.insert(p);
         }

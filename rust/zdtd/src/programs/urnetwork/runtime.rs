@@ -68,6 +68,7 @@ pub fn proxy_socks_pids() -> Vec<i32> {
     if pids.is_empty() {
         pids = ps_ef_pids_where(|line| line.contains(PROXY_SOCKS_BIN));
     }
+    reap_zombie_children(&pids);
     filter_live_pids(&mut pids);
     pids
 }
@@ -78,8 +79,20 @@ pub fn provider_pids() -> Vec<i32> {
     if pids.is_empty() {
         pids = ps_ef_pids_where(|line| line.contains(PROVIDER_BIN));
     }
+    reap_zombie_children(&pids);
     filter_live_pids(&mut pids);
     pids
+}
+
+/// Service children are spawned without a waiter, so a crashed proxy-socks
+/// stays behind as a zombie until it is reaped here. Only URnetwork-owned
+/// children are targeted: waitpid on a foreign pid simply fails.
+fn reap_zombie_children(pids: &[i32]) {
+    for pid in pids {
+        if crate::common::process::process_state(*pid) == Some('Z') {
+            crate::common::process::reap_child(*pid);
+        }
+    }
 }
 
 /// Read the actual listener selected at launch, even after daemon adoption or a settings edit.
@@ -98,6 +111,70 @@ pub(crate) fn protected_status_port() -> Option<u16> {
 
 pub fn is_running() -> bool {
     !proxy_socks_pids().is_empty()
+}
+
+/// Validate the requested exit against the cached location list (the stock
+/// provider-locations listing carries only countries; search results also
+/// carry regions and cities). Unknown selections are dropped in memory so the
+/// patched proxy-socks falls back to best-available instead of exiting.
+fn normalized_locations(setting: &UrnetworkSetting) -> (String, String, String) {
+    let known_locations = crate::programs::urnetwork::locations::cached_locations();
+    let location_known = |value: &str| {
+        let value = value.trim();
+        !value.is_empty() && known_locations.iter().any(|location| {
+            location.name.eq_ignore_ascii_case(value) || location.country_code.eq_ignore_ascii_case(value)
+        })
+    };
+    let mut country = setting.country.trim().to_string();
+    let mut region = setting.region.trim().to_string();
+    let mut city = setting.city.trim().to_string();
+    for (label, value) in [("country", &mut country), ("region", &mut region), ("city", &mut city)] {
+        if !value.is_empty() && !location_known(value) {
+            info!("urnetwork: unknown {} {:?}; using best-available exit", label, value);
+            value.clear();
+        }
+    }
+    (country, region, city)
+}
+
+/// Restart only proxy-socks with the updated exit selection. Routing (t2s or
+/// netd) is left untouched: the listener port is unchanged, so iptables rules
+/// keep working. Returns false when there is nothing live to restart (the
+/// next regular start picks the new selection up anyway).
+pub fn restart_for_location_change(setting: &UrnetworkSetting) -> Result<bool> {
+    if !load_enabled() || !is_installed() {
+        return Ok(false);
+    }
+    let jwt = auth::network_token().context("URnetwork sign-in is required")?;
+    let ports = load_ports();
+    if ports.proxy_port == 0 {
+        anyhow::bail!("urnetwork: invalid proxy port");
+    }
+    let old = proxy_socks_pids();
+    if old.is_empty() {
+        return Ok(false);
+    }
+    crate::common::process::kill_pids_with_escalation("urnetwork proxy-socks", &old)?;
+    for _ in 0..10 {
+        if proxy_socks_pids().is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    let bin = find_module_binary("proxy-socks")?;
+    let (country, region, city) = normalized_locations(setting);
+    spawn_proxy_socks(
+        &bin,
+        ports.proxy_port,
+        &jwt,
+        &country,
+        &region,
+        &city,
+        &setting.provider_id,
+        &log_dir().join("proxy-socks.log"),
+    )?;
+    info!("urnetwork: exit change applied, proxy-socks restarted");
+    Ok(true)
 }
 
 fn load_enabled() -> bool {
@@ -144,22 +221,9 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
     // proxy-socks prints a location list and refuses to start when a requested
     // country/region/city is no longer known to the API. Clear stale selections
     // so the network picks an available exit instead of a headless prompt.
-    let known_locations = crate::programs::urnetwork::locations::list_locations().unwrap_or_default();
-    let location_known = |value: &str| {
-        let value = value.trim();
-        !value.is_empty() && known_locations.iter().any(|location| {
-            location.name.eq_ignore_ascii_case(value) || location.country_code.eq_ignore_ascii_case(value)
-        })
-    };
-    let mut country = setting.country.trim().to_string();
-    let mut region = setting.region.trim().to_string();
-    let mut city = setting.city.trim().to_string();
-    for (label, value) in [("country", &mut country), ("region", &mut region), ("city", &mut city)] {
-        if !value.is_empty() && !location_known(value) {
-            info!("urnetwork: unknown {} {:?}; using best-available exit", label, value);
-            value.clear();
-        }
-    }
+    // The check is served from the on-disk cache: the API itself may be
+    // unreachable and must never stall service startup.
+    let (country, region, city) = normalized_locations(&setting);
     if ports.proxy_port == 0 || (!vpn_mode && (ports.t2s_port == 0
         || ports.t2s_web_port == 0
         || ports.proxy_port == ports.t2s_port
@@ -318,6 +382,10 @@ pub fn start_netd_profile_for_tun2socks() -> Result<Vec<VpnNetdProfile>> {
     if setting.route_mode.trim() != "tun2socks" {
         return Ok(Vec::new());
     }
+    if auth::network_token().is_none() {
+        warn!("urnetwork: tun2socks route skipped, sign-in is required");
+        return Ok(Vec::new());
+    }
     let tun = setting.tun.trim();
     if !is_valid_ifname(tun) || is_forbidden_tun_name(tun) {
         anyhow::bail!("urnetwork: invalid tun name");
@@ -356,8 +424,8 @@ pub fn start_netd_profile_for_tun2socks() -> Result<Vec<VpnNetdProfile>> {
     let bin = find_module_binary("tun2socks")?;
     let proxy = format!("socks5://127.0.0.1:{}", ports.proxy_port);
     let log_path = log_dir().join("tun2socks.log");
-    truncate_file(&log_path)?;
     if !tun2socks_process_running(&bin.to_string_lossy(), tun, &proxy) {
+        truncate_file(&log_path)?;
         let logf = OpenOptions::new().create(true).write(true).truncate(true).open(&log_path)?;
         let logf_err = logf.try_clone()?;
         let mut cmd = build_tun2socks_command(&bin, tun, &proxy, "info", None, Path::new(URNETWORK_ROOT));
@@ -381,7 +449,7 @@ pub fn start_netd_profile_for_tun2socks() -> Result<Vec<VpnNetdProfile>> {
         tun: tun.to_string(),
         cidr,
         gateway: None,
-        dns: Vec::new(),
+        dns: setting.effective_dns(),
         app_list_path: uid_in,
         app_out_path: uid_out,
         endpoint_escape_ips: Vec::new(),
@@ -407,4 +475,37 @@ pub fn tun2socks_pids_exact() -> Vec<i32> {
             device == Some(tun.as_str()) && actual_proxy == Some(proxy.as_str())
         })
         .collect()
+}
+
+/// TUN claims of the tun2socks routing mode for cross-engine validation.
+pub fn enabled_tun_claims() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if !load_enabled() || !is_installed() {
+        return out;
+    }
+    let setting = load_setting();
+    if setting.route_mode.trim() != "tun2socks" {
+        return out;
+    }
+    let tun = setting.tun.trim();
+    if is_valid_ifname(tun) && !is_forbidden_tun_name(tun) {
+        out.push(VPN_CORE.claim("main", tun));
+    }
+    out
+}
+
+/// CIDR claims of the tun2socks routing mode for cross-engine validation.
+pub fn enabled_cidr_claims() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if !load_enabled() || !is_installed() {
+        return out;
+    }
+    let setting = load_setting();
+    if setting.route_mode.trim() != "tun2socks" {
+        return out;
+    }
+    if let Ok((_, cidr)) = VPN_CORE.generated_tun_addr_and_cidr(URNETWORK_NET_BASE, NETID_URNETWORK.0) {
+        out.push(VPN_CORE.claim("main", cidr));
+    }
+    out
 }

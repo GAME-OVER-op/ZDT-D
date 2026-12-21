@@ -9,7 +9,8 @@ import java.net.URLEncoder
 import java.util.Locale
 import kotlin.coroutines.resume
 
-private val vpnTunProgramIds = listOf("openvpn", "tun2socks", "myvpn", "mihomo", "mieru", "amneziawg", "sing-box", "sing-box-lx")
+private val vpnTunProgramIds = listOf("openvpn", "tun2socks", "myvpn", "mihomo", "mieru", "amneziawg", "sing-box", "sing-box-lx", "urnetwork")
+private const val URNETWORK_TUN_SETTING_PATH = "/api/programs/urnetwork/setting"
 
 private suspend fun awaitLoadJsonVpnTunGuard(actions: ZdtdActions, path: String): JSONObject? =
   suspendCancellableCoroutine { cont -> actions.loadJsonData(path) { cont.resume(it) } }
@@ -31,6 +32,7 @@ private fun defaultTunForVpnProgram(programId: String): String = when (programId
   "amneziawg" -> "awg1"
   "sing-box" -> "sbtun0"
   "sing-box-lx" -> "sblxtun0"
+  "urnetwork" -> "urtun0"
   else -> "tun1"
 }
 
@@ -51,6 +53,11 @@ internal suspend fun loadUsedVpnTunNames(
   excludeProfile: String? = null,
 ): Set<String> {
   val used = linkedSetOf<String>()
+  // URnetwork is a single-program tool: its TUN lives in the program setting.
+  if (excludeProgramId != "urnetwork") {
+    val raw = awaitLoadJsonVpnTunGuard(actions, URNETWORK_TUN_SETTING_PATH)
+    tunFromSetting("urnetwork", raw).takeIf { it.isNotBlank() }?.let { used += it.lowercase(Locale.ROOT) }
+  }
   for (programId in vpnTunProgramIds) {
     val program = programs.firstOrNull { it.id == programId } ?: continue
     for (profile in program.profiles) {

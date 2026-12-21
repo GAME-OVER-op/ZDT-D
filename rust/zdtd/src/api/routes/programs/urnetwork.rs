@@ -33,13 +33,6 @@ fn default_provider_count() -> u16 {
 }
 
 #[derive(Deserialize)]
-struct ProviderRequest {
-    location_id: String,
-    #[serde(default = "default_provider_count")]
-    count: u16,
-}
-
-#[derive(Deserialize)]
 struct DiscoverProvidersRequest {
     #[serde(default)]
     location_id: String,
@@ -101,6 +94,13 @@ pub(in crate::api) fn handle(
             }
         }
 
+        ("POST", ["api", "programs", "urnetwork", "auth", "sign-out"]) => {
+            match auth::sign_out() {
+                Ok(_) => write_ok(stream),
+                Err(e) => write_err(stream, e),
+            }
+        }
+
         // --- urnetwork setting.json
         ("GET", ["api", "programs", "urnetwork", "setting"]) => {
             let setting = load_setting();
@@ -118,10 +118,12 @@ pub(in crate::api) fn handle(
                 "no_port_mapping": setting.no_port_mapping,
                 "route_mode": setting.route_mode,
                 "tun": setting.tun,
+                "dns": setting.dns,
+                "api_proxy": setting.api_proxy,
             }))
         }
         ("PUT", ["api", "programs", "urnetwork", "setting"]) => {
-            let res = (|| -> Result<()> {
+            let res = (|| -> Result<serde_json::Value> {
                 let req: UrnetworkSetting = serde_json::from_slice(body)
                     .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
                 match req.route_mode.trim() {
@@ -136,11 +138,35 @@ pub(in crate::api) fn handle(
                         anyhow::bail!("invalid URnetwork tun name");
                     }
                 }
+                let dns = req.effective_dns();
+                if dns.iter().any(|d| !crate::common::network::is_ipv4(d)) {
+                    anyhow::bail!("invalid URnetwork dns list");
+                }
+                let proxy = req.api_proxy.trim();
+                if !proxy.is_empty()
+                    && !(proxy.starts_with("http://")
+                        || proxy.starts_with("https://")
+                        || proxy.starts_with("socks5://")
+                        || proxy.starts_with("socks5h://"))
+                {
+                    anyhow::bail!("invalid URnetwork api proxy");
+                }
+                let old = load_setting();
+                let location_changed = old.country.trim() != req.country.trim()
+                    || old.region.trim() != req.region.trim()
+                    || old.city.trim() != req.city.trim()
+                    || old.provider_id.trim() != req.provider_id.trim();
                 save_setting(&req)?;
-                Ok(())
+                // A live exit change restarts only proxy-socks; routing and the
+                // listener port are untouched, so the change is immediate.
+                let mut restarted = false;
+                if location_changed && services_running {
+                    restarted = crate::programs::urnetwork::restart_for_location_change(&req)?;
+                }
+                Ok(json!({"ok": true, "restarted": restarted}))
             })();
             match res {
-                Ok(_) => write_ok(stream),
+                Ok(value) => write_json(stream, 200, value),
                 Err(e) => write_err(stream, e),
             }
         }
@@ -291,22 +317,6 @@ pub(in crate::api) fn handle(
                 Err(e) => write_err(stream, e),
             }
         }
-        ("POST", ["api", "programs", "urnetwork", "providers"]) => {
-            let result = (|| -> Result<serde_json::Value> {
-                let req: ProviderRequest = serde_json::from_slice(body)
-                    .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
-                let providers = crate::programs::urnetwork::locations::find_providers(
-                    &req.location_id,
-                    req.count,
-                )?;
-                Ok(json!({"ok": true, "providers": providers}))
-            })();
-            match result {
-                Ok(value) => write_json(stream, 200, value),
-                Err(e) => write_err(stream, e),
-            }
-        }
-
         ("POST", ["api", "programs", "urnetwork", "providers", "search"]) => {
             let result = (|| -> Result<serde_json::Value> {
                 let req: DiscoverProvidersRequest = serde_json::from_slice(body)

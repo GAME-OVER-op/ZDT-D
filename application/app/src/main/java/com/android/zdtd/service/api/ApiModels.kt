@@ -39,6 +39,9 @@ object ApiModels {
     val mieru: ProcAgg = ProcAgg(),
     val tgwsproxy: ProcAgg = ProcAgg(),
     val tun2Proxy: ProcAgg = ProcAgg(),
+    val urnetwork: ProcAgg = ProcAgg(),
+    val urnetworkProxyCount: Int = 0,
+    val urnetworkProviderCount: Int = 0,
     val amneziaWg: ProcAgg = ProcAgg(),
     val t2s: ProcAgg = ProcAgg(),
     val opera: OperaAgg? = null,
@@ -466,6 +469,9 @@ object ApiModels {
       mieru = parseProcAgg(o.optJSONObject("mieru")),
       tgwsproxy = parseProcAgg(o.optJSONObject("tgwsproxy")),
       tun2Proxy = parseProcAgg(o.optJSONObject("tun2proxy")),
+      urnetwork = parseProcAgg(o.optJSONObject("urnetwork")),
+      urnetworkProxyCount = o.optInt("urnetwork_proxy_count", 0),
+      urnetworkProviderCount = o.optInt("urnetwork_provider_count", 0),
       amneziaWg = parseProcAgg(o.optJSONObject("amneziawg")),
       t2s = parseProcAgg(o.optJSONObject("t2s")),
       opera = opera,
@@ -520,7 +526,7 @@ object ApiModels {
       "off", "error" -> return false
     }
     val opera = r.opera
-    val sum = r.zapret.count + r.zapret2.count + r.byedpi.count + r.dnscrypt.count + r.d2s.count + r.dpitunnel.count + r.singBox.count + r.singBoxLx.count + r.hysteria2.count + r.wireProxy.count + r.tor.count + r.openVpn.count + r.mihomo.count + r.mieru.count + r.tgwsproxy.count + r.tun2Proxy.count + r.amneziaWg.count +
+    val sum = r.zapret.count + r.zapret2.count + r.byedpi.count + r.dnscrypt.count + r.d2s.count + r.dpitunnel.count + r.singBox.count + r.singBoxLx.count + r.hysteria2.count + r.wireProxy.count + r.tor.count + r.openVpn.count + r.mihomo.count + r.mieru.count + r.tgwsproxy.count + r.tun2Proxy.count + r.urnetwork.count + r.amneziaWg.count +
       (opera?.opera?.count ?: 0) + r.t2s.count + (opera?.byedpi?.count ?: 0)
     return sum > 0
   }
@@ -566,6 +572,7 @@ object ApiModels {
       add(r.mieru)
       add(r.tgwsproxy)
       add(r.tun2Proxy)
+      add(r.urnetwork)
       add(r.amneziaWg)
       add(r.t2s)
       r.opera?.let { o ->
@@ -605,6 +612,7 @@ object ApiModels {
       .orEmpty()
     val hotspotProgram = when (rawProgram) {
       "operaproxy", "opera-proxy", "opera_proxy" -> "operaproxy"
+      "urnetwork", "ur-network", "ur_network" -> "urnetwork"
       "singbox", "sing-box", "sing_box" -> "singbox"
       "singbox-lx", "sing-box-lx", "sing_box_lx" -> "singbox-lx"
       "wireproxy", "wire-proxy", "wire_proxy" -> "wireproxy"

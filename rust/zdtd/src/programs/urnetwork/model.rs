@@ -51,6 +51,39 @@ fn default_tun() -> String {
     "urtun0".to_string()
 }
 
+fn default_dns() -> Vec<String> {
+    vec!["8.8.8.8".to_string()]
+}
+
+fn split_dns(value: &str) -> Vec<String> {
+    value
+        .split(|c: char| c == ',' || c == ';' || c.is_ascii_whitespace())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn deserialize_dns<'de, D>(deserializer: D) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let mut out = Vec::new();
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                if let Some(text) = item.as_str() {
+                    out.extend(split_dns(text));
+                }
+            }
+        }
+        serde_json::Value::String(text) => out.extend(split_dns(&text)),
+        _ => return Err(serde::de::Error::custom("dns must be an array or a string")),
+    }
+    Ok(out)
+}
+
 fn default_true() -> bool {
     true
 }
@@ -134,6 +167,13 @@ pub struct UrnetworkSetting {
     /// TUN interface name used in tun2socks mode.
     #[serde(default = "default_tun")]
     pub tun: String,
+    /// DNS servers for the netd profile in tun2socks mode.
+    #[serde(default = "default_dns", deserialize_with = "deserialize_dns")]
+    pub dns: Vec<String>,
+    /// Optional outbound for daemon API requests (auth/locations/account),
+    /// e.g. "socks5://127.0.0.1:2080". Empty means direct connection.
+    #[serde(default)]
+    pub api_proxy: String,
 }
 
 impl Default for UrnetworkSetting {
@@ -150,6 +190,27 @@ impl Default for UrnetworkSetting {
             no_port_mapping: false,
             route_mode: default_route_mode(),
             tun: default_tun(),
+            dns: default_dns(),
+            api_proxy: String::new(),
         }
+    }
+}
+
+impl UrnetworkSetting {
+    /// DNS servers for the netd profile; keeps at least one valid IPv4 entry.
+    pub(crate) fn effective_dns(&self) -> Vec<String> {
+        let mut dns: Vec<String> = self
+            .dns
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| crate::common::network::is_ipv4(s))
+            .map(|s| s.to_string())
+            .collect();
+        dns.sort();
+        dns.dedup();
+        if dns.is_empty() {
+            dns = default_dns();
+        }
+        dns
     }
 }

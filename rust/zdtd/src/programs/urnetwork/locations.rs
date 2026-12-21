@@ -7,10 +7,13 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::fs;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::auth::{AUTH_ORIGIN, network_token};
+use super::model::URNETWORK_ROOT;
 
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
 const MAX_QUERY_CHARS: usize = 128;
@@ -49,11 +52,7 @@ fn clean(value: Option<&str>, limit: usize) -> String {
 
 pub(super) fn authorized_request(method: &str, path: &str, payload: Option<Value>) -> Result<Value> {
     let token = network_token().context("URnetwork sign-in is required")?;
-    let client = reqwest::blocking::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+    let client = super::http::api_client(REQUEST_TIMEOUT)?;
 
     let url = format!("{AUTH_ORIGIN}{path}");
     let mut request = if method == "POST" {
@@ -115,8 +114,54 @@ fn parse_locations(value: &Value) -> Result<Vec<LocationUi>> {
 }
 
 pub(crate) fn list_locations() -> Result<Vec<LocationUi>> {
-    let value = authorized_request("GET", "/network/provider-locations", None)?;
-    parse_locations(&value)
+    let locations = parse_locations(&authorized_request("GET", "/network/provider-locations", None)?)?;
+    record_seen_locations(&locations);
+    Ok(locations)
+}
+
+/// Last known locations, from the on-disk cache. Startups use this instead of
+/// the network so a blocked/unreachable API cannot stall service start.
+pub(crate) fn cached_locations() -> Vec<LocationUi> {
+    read_location_cache().unwrap_or_default()
+}
+
+const CACHE_MAX_ENTRIES: usize = 4000;
+
+fn location_cache_path() -> PathBuf {
+    Path::new(URNETWORK_ROOT).join("state").join("locations.json")
+}
+
+fn read_location_cache() -> Option<Vec<LocationUi>> {
+    let path = location_cache_path();
+    let bytes = fs::read(&path).ok()?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Merge freshly fetched locations into the on-disk cache. The stock
+/// provider-locations listing only contains countries; search results also
+/// carry regions and cities, and keeping the union lets offline startups
+/// validate a previously seen city/region selection.
+pub(super) fn record_seen_locations(locations: &[LocationUi]) {
+    if locations.is_empty() {
+        return;
+    }
+    let mut merged: Vec<LocationUi> = read_location_cache().unwrap_or_default();
+    merged.extend(locations.iter().cloned());
+    merged.sort_by(|a, b| a.id.cmp(&b.id));
+    merged.dedup_by(|a, b| a.id == b.id);
+    if merged.len() > CACHE_MAX_ENTRIES {
+        merged.truncate(CACHE_MAX_ENTRIES);
+    }
+    let path = location_cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&merged) {
+        let _ = fs::write(&path, bytes);
+    }
 }
 
 fn validate_query(query: &str) -> Result<&str> {
@@ -136,7 +181,9 @@ pub(crate) fn search_locations(query: &str) -> Result<Vec<LocationUi>> {
         "/network/find-provider-locations",
         Some(json!({"query": query})),
     )?;
-    parse_locations(&value)
+    let locations = parse_locations(&value)?;
+    record_seen_locations(&locations);
+    Ok(locations)
 }
 
 fn validate_location_id(location_id: &str) -> Result<&str> {
@@ -149,31 +196,6 @@ fn validate_location_id(location_id: &str) -> Result<&str> {
         bail!("invalid location identifier");
     }
     Ok(location_id)
-}
-
-pub(crate) fn find_providers(location_id: &str, count: u16) -> Result<Vec<ProviderUi>> {
-    let location_id = validate_location_id(location_id)?;
-    let count = count.clamp(1, MAX_PROVIDERS);
-    let value = authorized_request(
-        "POST",
-        "/network/find-providers",
-        Some(json!({"location_id": location_id, "count": count})),
-    )?;
-    let ids = value.get("client_ids").and_then(Value::as_array)
-        .context("unexpected URnetwork provider response")?;
-    let mut out = Vec::new();
-    for id in ids {
-        let id = clean(id.as_str(), 128);
-        if !id.is_empty() {
-            out.push(ProviderUi {
-                id,
-                speed: 0,
-                tier: 0,
-                country: String::new(),
-            });
-        }
-    }
-    Ok(out)
 }
 
 /// Provider discovery used when the network is restricted: ask the server for
@@ -189,7 +211,9 @@ pub(crate) fn find_providers2(
         None => json!({"best_available": true}),
     };
     let payload = json!({
-        "specs": {"specs": [spec]},
+        // The server takes a flat spec array here (FindProviders2Args.Specs);
+        // a nested {"specs": {...}} object is rejected as an invalid body.
+        "specs": [spec],
         "count": count.clamp(1, MAX_PROVIDERS),
         "force_count": false,
         "force_minimum": force_minimum,

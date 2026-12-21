@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.android.zdtd.service.R
 import com.android.zdtd.service.T2sPanelActivity
 import com.android.zdtd.service.ZdtdActions
@@ -55,6 +56,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val URNETWORK_API = "/api/programs/urnetwork"
@@ -83,6 +86,8 @@ private data class UrSettings(
   val noPortMapping: Boolean,
   val routeMode: String,
   val tun: String,
+  val dns: List<String>,
+  val apiProxy: String,
   private val providerAddr: String,
 ) {
   constructor(json: JSONObject) : this(
@@ -101,6 +106,8 @@ private data class UrSettings(
     noPortMapping = json.optBoolean("no_port_mapping"),
     routeMode = json.optString("route_mode", "t2s").ifBlank { "t2s" },
     tun = json.optString("tun", "urtun0").ifBlank { "urtun0" },
+    dns = parseUrDns(json),
+    apiProxy = json.optString("api_proxy"),
     providerAddr = json.optString("provider_addr"),
   )
 
@@ -115,6 +122,8 @@ private data class UrSettings(
     .put("no_port_mapping", noPortMapping)
     .put("route_mode", if (routeMode == "tun2socks") "tun2socks" else "t2s")
     .put("tun", tun.trim().ifBlank { "urtun0" })
+    .put("dns", JSONArray(dns))
+    .put("api_proxy", apiProxy.trim())
     .put("provider_addr", providerAddr)
 }
 
@@ -125,6 +134,21 @@ private data class UrLocation(
   val providerCount: Int,
   val type: String,
 )
+
+private fun parseUrDns(json: JSONObject): List<String> {
+  val out = mutableListOf<String>()
+  json.optJSONArray("dns")?.let { array ->
+    for (i in 0 until array.length()) {
+      array.optString(i).trim().takeIf { it.isNotEmpty() }?.let { out.add(it) }
+    }
+  }
+  if (out.isEmpty()) {
+    json.optString("dns").trim().takeIf { it.isNotEmpty() }?.let { value ->
+      out.addAll(value.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() })
+    }
+  }
+  return out.ifEmpty { listOf("8.8.8.8") }
+}
 
 private data class UrProvider(
   val id: String,
@@ -149,7 +173,7 @@ internal fun UrnetworkSection(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var tab by remember { mutableStateOf(UrTab.CONNECT.ordinal) }
+  var tab by rememberSaveable { mutableStateOf(UrTab.CONNECT.ordinal) }
   var enabled by remember(program.enabled) { mutableStateOf(program.enabled) }
   var toggling by remember { mutableStateOf(false) }
   var settings by remember { mutableStateOf<UrSettings?>(null) }
@@ -165,7 +189,11 @@ internal fun UrnetworkSection(
   var providers by remember { mutableStateOf(emptyList<UrProvider>()) }
   var locationsLoading by remember { mutableStateOf(false) }
   var locationsError by remember { mutableStateOf<String?>(null) }
-  var expandedLocation by remember { mutableStateOf<String?>(null) }
+  var expandedLocation by rememberSaveable { mutableStateOf<String?>(null) }
+  var providersError by remember { mutableStateOf<String?>(null) }
+  var locationSeq by remember { mutableStateOf(0) }
+  var providerSeq by remember { mutableStateOf(0) }
+  var failedPolls by remember { mutableStateOf(0) }
   val signIn = remember { UrSignInForm() }
 
   fun notify(messageRes: Int) {
@@ -190,7 +218,11 @@ internal fun UrnetworkSection(
 
   fun loadStatus() {
     actions.loadJsonData("/api/status") { obj ->
-      statusCount = obj?.optJSONObject("urnetwork")?.optInt("count", 0) ?: 0
+      val report = obj
+      val proxyCount = report?.optInt("urnetwork_proxy_count", 0) ?: 0
+      statusCount = report?.optJSONObject("urnetwork")?.optInt("count", 0) ?: 0
+      val expectingConnection = enabled && settings?.authorized == true
+      failedPolls = if (expectingConnection && proxyCount == 0) (failedPolls + 1).coerceAtMost(30) else 0
     }
   }
 
@@ -201,40 +233,64 @@ internal fun UrnetworkSection(
   }
 
   fun loadLocations(search: String?) {
+    val seq = ++locationSeq
     locationsLoading = true
     locationsError = null
-    val onDone: (JSONObject?) -> Unit = { obj ->
-      if (obj?.optBoolean("ok") == true) {
-        locations = parseUrLocations(obj.optJSONArray("locations"))
-      } else {
-        val detail = obj?.optString("error").orEmpty().ifBlank {
-          context.getString(R.string.urnetwork_picker_error, "")
+    val handle: (JSONObject?) -> Unit = { obj ->
+      if (seq == locationSeq) {
+        if (obj?.optBoolean("ok") == true) {
+          locations = parseUrLocations(obj.optJSONArray("locations"))
+        } else {
+          val detail = obj?.optString("error").orEmpty().ifBlank {
+            context.getString(R.string.urnetwork_picker_error, "")
+          }
+          locationsError = detail
         }
-        locationsError = detail
+        locationsLoading = false
       }
-      locationsLoading = false
     }
     if (search.isNullOrBlank()) {
-      actions.loadJsonData("$URNETWORK_API/locations", onDone)
+      actions.loadJsonData("$URNETWORK_API/locations", handle)
     } else {
       actions.postJsonResult(
         "$URNETWORK_API/locations/search",
         JSONObject().put("query", search.trim()),
-        onDone,
+        handle,
       )
     }
   }
 
   fun loadProviders(locationId: String) {
+    val seq = ++providerSeq
     providers = emptyList()
+    providersError = null
     actions.postJsonResult(
       "$URNETWORK_API/providers/search",
       JSONObject().put("location_id", locationId).put("count", 20).put("force_minimum", true),
     ) { obj ->
-      providers = if (obj?.optBoolean("ok") == true) {
-        parseUrProviders(obj.optJSONArray("providers"))
+      if (seq != providerSeq) return@postJsonResult
+      if (obj?.optBoolean("ok") == true) {
+        providers = parseUrProviders(obj.optJSONArray("providers"))
       } else {
-        emptyList()
+        providersError = obj?.optString("error").orEmpty().ifBlank {
+          context.getString(R.string.urnetwork_picker_error, "")
+        }
+      }
+    }
+  }
+
+  fun notifyText(message: String) {
+    scope.launch { snackHost.showSnackbar(message) }
+  }
+
+  fun signOut() {
+    actions.postJsonResult("$URNETWORK_API/auth/sign-out", JSONObject()) { obj ->
+      if (obj?.optBoolean("ok") == true) {
+        settings = settings?.copy(authorized = false)
+        account = null
+        notifyText(context.getString(R.string.urnetwork_sign_out_done))
+      } else {
+        notifyText(obj?.optString("error").orEmpty().ifBlank { context.getString(R.string.save_failed) })
       }
     }
   }
@@ -242,16 +298,34 @@ internal fun UrnetworkSection(
   fun saveSettings(next: UrSettings, onDone: (Boolean) -> Unit = {}) {
     if (savingSettings) return
     savingSettings = true
-    actions.saveJsonData("$URNETWORK_API/setting", next.payload()) { ok ->
-      if (ok) settings = next
+    val locationChanged = settings?.let { old ->
+      old.country.trim() != next.country.trim() ||
+        old.region.trim() != next.region.trim() ||
+        old.city.trim() != next.city.trim() ||
+        old.providerId.trim() != next.providerId.trim()
+    } == true
+    actions.saveJsonResult("$URNETWORK_API/setting", next.payload()) { result ->
       savingSettings = false
-      onDone(ok)
-      notify(if (ok) R.string.saved_apply_after_restart else R.string.save_failed)
+      if (result.optBoolean("ok")) {
+        settings = next
+        val appliedNow = locationChanged && result.optBoolean("restarted")
+        notifyText(
+          context.getString(if (appliedNow) R.string.urnetwork_exit_applied else R.string.saved_apply_after_restart),
+        )
+      } else {
+        val detail = result.optString("error").trim().ifBlank { context.getString(R.string.save_failed) }
+        notifyText(detail)
+      }
+      onDone(result.optBoolean("ok"))
     }
   }
 
   fun setEnabled(next: Boolean) {
     if (toggling) return
+    if (next && settings == null) {
+      notify(R.string.load_failed)
+      return
+    }
     if (next && settings?.authorized != true) {
       notify(R.string.urnetwork_login_required)
       return
@@ -264,14 +338,12 @@ internal fun UrnetworkSection(
     }
   }
 
-  LaunchedEffect(Unit) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(lifecycle, enabled, settings?.authorized) {
     loadSettings()
     loadPorts()
     loadStatus()
-    while (isActive) {
-      delay(4_000L)
-      loadStatus()
-    }
+    lifecycle.pollWhileStarted(4_000L) { loadStatus() }
   }
 
   LaunchedEffect(tab) {
@@ -348,15 +420,21 @@ internal fun UrnetworkSection(
               settings = current,
               enabled = enabled,
               running = statusCount > 0,
+              failedPolls = failedPolls,
               account = account,
               busy = toggling || savingSettings,
               signIn = signIn,
               onOpenLocations = { tab = UrTab.LOCATIONS.ordinal },
               locations = locations,
               onSave = ::saveSettings,
-              onAuthorized = { settings = settings?.copy(authorized = true) },
+              onAuthorized = {
+                settings = settings?.copy(authorized = true)
+                loadAccount()
+              },
+              onSignOut = ::signOut,
               actions = actions,
               notify = ::notify,
+              notifyText = ::notifyText,
             )
           }
         }
@@ -371,6 +449,7 @@ internal fun UrnetworkSection(
               providers = providers,
               loading = locationsLoading,
               errorText = locationsError,
+              providersError = providersError,
               expandedLocation = expandedLocation,
               busy = savingSettings,
               onSearch = ::loadLocations,
@@ -429,6 +508,7 @@ internal fun UrnetworkSection(
                 saving = savingPorts,
                 routeMode = settings?.routeMode ?: "t2s",
                 tun = settings?.tun ?: "urtun0",
+                settingsAvailable = settings != null,
                 onRouteChange = { mode, tunName ->
                   settings?.let { currentSettings ->
                     saveSettings(currentSettings.copy(routeMode = mode, tun = tunName))
@@ -438,10 +518,15 @@ internal fun UrnetworkSection(
               ) { payload ->
                 if (!savingPorts) {
                   savingPorts = true
-                  actions.saveJsonData("$URNETWORK_API/ports", payload) { ok ->
-                    if (ok) ports = payload
+                  actions.saveJsonResult("$URNETWORK_API/ports", payload) { result ->
                     savingPorts = false
-                    notify(if (ok) R.string.saved_apply_after_restart else R.string.save_failed)
+                    if (result.optBoolean("ok")) {
+                      ports = payload
+                      notify(R.string.saved_apply_after_restart)
+                    } else {
+                      val detail = result.optString("error").trim()
+                      notifyText(detail.ifBlank { context.getString(R.string.save_failed) })
+                    }
                   }
                 }
               }
@@ -524,6 +609,7 @@ private fun UrConnectTab(
   settings: UrSettings,
   enabled: Boolean,
   running: Boolean,
+  failedPolls: Int,
   locations: List<UrLocation>,
   account: JSONObject?,
   busy: Boolean,
@@ -531,8 +617,10 @@ private fun UrConnectTab(
   onOpenLocations: () -> Unit,
   onSave: (UrSettings, (Boolean) -> Unit) -> Unit,
   onAuthorized: () -> Unit,
+  onSignOut: () -> Unit,
   actions: ZdtdActions,
   notify: (Int) -> Unit,
+  notifyText: (String) -> Unit,
 ) {
   val location = listOf(settings.country, settings.region, settings.city)
     .filter { it.isNotBlank() }.joinToString(" \u00b7 ")
@@ -555,6 +643,14 @@ private fun UrConnectTab(
       tun = settings.tun,
     )
 
+    if (enabled && settings.authorized && failedPolls >= 5) {
+      SettingsCard(
+        title = stringResource(R.string.urnetwork_status_failed_title),
+        body = stringResource(R.string.urnetwork_status_failed_hint),
+        icon = Icons.Outlined.ErrorOutline,
+      )
+    }
+
     if (!settings.authorized) {
       UrSignInCard(signIn, actions, notify, onAuthorized)
     } else {
@@ -573,7 +669,7 @@ private fun UrConnectTab(
         enabled = !busy,
         onCheckedChange = { next -> onSave(settings.copy(shareEnabled = next)) {} },
       )
-      UrAccountCard(account)
+      UrAccountCard(account, onSignOut = onSignOut)
     }
   }
 }
@@ -706,7 +802,7 @@ private fun UrMiniMap(
 }
 
 @Composable
-private fun UrAccountCard(account: JSONObject?) {
+private fun UrAccountCard(account: JSONObject?, onSignOut: () -> Unit = {}) {
   val ranking = account?.optJSONObject("ranking")
   val reliability = account?.optJSONObject("reliability")
   val providers = account?.optJSONArray("providers")
@@ -720,7 +816,7 @@ private fun UrAccountCard(account: JSONObject?) {
     val rank = ranking?.optInt("leaderboard_rank", 0) ?: 0
     val mean = reliability?.optDouble("mean", 0.0) ?: 0.0
     Text(
-      stringResource(R.string.urnetwork_account_stats, "%.1f".format(netMib), rank, "%.2f".format(mean)),
+      stringResource(R.string.urnetwork_account_stats, String.format(Locale.ROOT, "%.1f", netMib), rank, String.format(Locale.ROOT, "%.2f", mean)),
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
     )
@@ -731,6 +827,12 @@ private fun UrAccountCard(account: JSONObject?) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
       )
+    }
+    if (account != null) {
+      FilledTonalButton(
+        onClick = onSignOut,
+        modifier = Modifier.align(Alignment.End),
+      ) { Text(stringResource(R.string.urnetwork_sign_out)) }
     }
   }
 }
@@ -826,6 +928,7 @@ private fun UrLocationsTab(
   providers: List<UrProvider>,
   loading: Boolean,
   errorText: String?,
+  providersError: String?,
   expandedLocation: String?,
   busy: Boolean,
   onSearch: (String?) -> Unit,
@@ -940,6 +1043,13 @@ private fun UrLocationsTab(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+              providersError?.takeIf { it.isNotBlank() }?.let { error ->
+                Text(
+                  error,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                )
+              }
               providers.forEachIndexed { index, provider ->
                 val providerSelected = settings.providerId.equals(provider.id, ignoreCase = true)
                 Row(
@@ -961,7 +1071,7 @@ private fun UrLocationsTab(
                   if (providerSelected) Icon(Icons.Filled.Check, contentDescription = null, tint = UrBlue)
                 }
               }
-              if (providers.isEmpty()) {
+              if (providers.isEmpty() && providersError.isNullOrBlank()) {
                 Text(
                   stringResource(R.string.urnetwork_providers_empty),
                   style = MaterialTheme.typography.bodySmall,
@@ -998,6 +1108,7 @@ private fun UrPortsTab(
   saving: Boolean,
   routeMode: String,
   tun: String,
+  settingsAvailable: Boolean,
   onRouteChange: (String, String) -> Unit,
   onInvalidPort: () -> Unit,
   onSave: (JSONObject) -> Unit,
@@ -1055,19 +1166,19 @@ private fun UrPortsTab(
       icon = Icons.Outlined.Router,
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving) { onRouteChange("t2s", tunText) },
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving && settingsAvailable) { onRouteChange("t2s", tunText) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        RadioButton(selected = !vpnMode, onClick = { onRouteChange("t2s", tunText) }, enabled = !saving)
+        RadioButton(selected = !vpnMode, onClick = { onRouteChange("t2s", tunText) }, enabled = !saving && settingsAvailable)
         Text(stringResource(R.string.urnetwork_route_mode_t2s))
       }
       Row(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving) { onRouteChange("tun2socks", tunText) },
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving && settingsAvailable) { onRouteChange("tun2socks", tunText) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        RadioButton(selected = vpnMode, onClick = { onRouteChange("tun2socks", tunText) }, enabled = !saving)
+        RadioButton(selected = vpnMode, onClick = { onRouteChange("tun2socks", tunText) }, enabled = !saving && settingsAvailable)
         Text(stringResource(R.string.urnetwork_route_mode_tun2socks))
       }
       AnimatedVisibility(visible = vpnMode) {
@@ -1075,7 +1186,7 @@ private fun UrPortsTab(
           UrField(tunText, { tunText = it }, R.string.urnetwork_tun_label, saving)
           Button(
             onClick = { onRouteChange("tun2socks", tunText) },
-            enabled = !saving,
+            enabled = !saving && settingsAvailable,
             modifier = Modifier.align(Alignment.End),
           ) { Text(stringResource(R.string.common_save)) }
         }
@@ -1092,6 +1203,10 @@ private fun UrPortsTab(
         UrField(proxyText, { proxyText = it }, R.string.urnetwork_proxy_port_label, saving, KeyboardType.Number)
         UrField(t2sText, { t2sText = it }, R.string.urnetwork_t2s_port_label, saving, KeyboardType.Number)
         UrField(webText, { webText = it }, R.string.urnetwork_t2s_web_port_label, saving, KeyboardType.Number)
+      }
+      SettingsCard(title = stringResource(R.string.urnetwork_interfaces_title), icon = Icons.Outlined.SettingsEthernet) {
+        UrField(mobile, { mobile = it }, R.string.urnetwork_iface_mobile_label, saving)
+        UrField(wifi, { wifi = it }, R.string.urnetwork_iface_wifi_label, saving)
       }
     }
     SettingsCard(
@@ -1119,6 +1234,8 @@ private fun UrTechnicalCard(
   var memory by rememberSaveable(settings.maxMemory) { mutableStateOf(settings.maxMemory) }
   var allowRegistration by rememberSaveable(settings.allowRegistration) { mutableStateOf(settings.allowRegistration) }
   var noPortMapping by rememberSaveable(settings.noPortMapping) { mutableStateOf(settings.noPortMapping) }
+  var dnsText by rememberSaveable(settings.dns) { mutableStateOf(settings.dns.joinToString(",")) }
+  var apiProxyText by rememberSaveable(settings.apiProxy) { mutableStateOf(settings.apiProxy) }
 
   SettingsCard(
     title = stringResource(R.string.urnetwork_technical_title),
@@ -1126,6 +1243,8 @@ private fun UrTechnicalCard(
     icon = Icons.Outlined.Build,
   ) {
     UrField(memory, { memory = it }, R.string.urnetwork_max_memory, busy)
+    UrField(dnsText, { dnsText = it }, R.string.urnetwork_dns_label, busy)
+    UrField(apiProxyText, { apiProxyText = it }, R.string.urnetwork_api_proxy_label, busy)
     SettingsSwitchCard(
       title = stringResource(R.string.urnetwork_allow_registration),
       body = stringResource(R.string.urnetwork_allow_registration_hint),
@@ -1149,6 +1268,8 @@ private fun UrTechnicalCard(
             maxMemory = memory.trim().ifBlank { "512mib" },
             allowRegistration = allowRegistration,
             noPortMapping = noPortMapping,
+            dns = dnsText.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() },
+            apiProxy = apiProxyText.trim(),
           ),
         )
       },

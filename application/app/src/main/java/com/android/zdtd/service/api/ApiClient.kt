@@ -491,6 +491,15 @@ class ApiClient(
     return obj
   }
 
+  fun putJsonResult(path: String, data: JSONObject): JSONObject {
+    val obj = requestJson("PUT", path, data) ?: JSONObject()
+    if (!jsonBool(obj, "ok", true)) {
+      val error = obj.optString("error", "").trim()
+      throw IOException(error.ifBlank { "API rejected save" })
+    }
+    return obj
+  }
+
 
   fun deletePath(path: String): Boolean {
     val obj = requestJson("DELETE", path, null)

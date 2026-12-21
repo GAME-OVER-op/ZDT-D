@@ -61,6 +61,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val URNETWORK_API = "/api/programs/urnetwork"
+private const val URNETWORK_AUTOSAVE_DELAY_MS = 1500L
 
 private val UrBlue = Color(0xFF2A60FF)
 private val UrGreen = Color(0xFF31D70B)
@@ -295,7 +296,7 @@ internal fun UrnetworkSection(
     }
   }
 
-  fun saveSettings(next: UrSettings, onDone: (Boolean) -> Unit = {}) {
+  fun saveSettings(next: UrSettings, onDone: (Boolean) -> Unit = {}, notifyOnSuccess: Boolean = true) {
     if (savingSettings) return
     savingSettings = true
     val locationChanged = settings?.let { old ->
@@ -309,9 +310,11 @@ internal fun UrnetworkSection(
       if (result.optBoolean("ok")) {
         settings = next
         val appliedNow = locationChanged && result.optBoolean("restarted")
-        notifyText(
-          context.getString(if (appliedNow) R.string.urnetwork_exit_applied else R.string.saved_apply_after_restart),
-        )
+        if (notifyOnSuccess) {
+          notifyText(
+            context.getString(if (appliedNow) R.string.urnetwork_exit_applied else R.string.saved_apply_after_restart),
+          )
+        }
       } else {
         val detail = result.optString("error").trim().ifBlank { context.getString(R.string.save_failed) }
         notifyText(detail)
@@ -500,6 +503,11 @@ internal fun UrnetworkSection(
         UrTab.SETTINGS -> {
           val current = ports
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              stringResource(R.string.urnetwork_autosave_hint),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+            )
             if (current == null) {
               UrLoadPanel(loadingPorts, ::loadPorts)
             } else {
@@ -509,12 +517,14 @@ internal fun UrnetworkSection(
                 routeMode = settings?.routeMode ?: "t2s",
                 tun = settings?.tun ?: "urtun0",
                 settingsAvailable = settings != null,
-                onRouteChange = { mode, tunName ->
+                onRouteChange = { mode, tunName, silent ->
                   settings?.let { currentSettings ->
-                    saveSettings(currentSettings.copy(routeMode = mode, tun = tunName))
+                    saveSettings(
+                      currentSettings.copy(routeMode = mode, tun = tunName),
+                      notifyOnSuccess = !silent,
+                    )
                   }
                 },
-                onInvalidPort = { notify(R.string.invalid_port) },
               ) { payload ->
                 if (!savingPorts) {
                   savingPorts = true
@@ -522,7 +532,6 @@ internal fun UrnetworkSection(
                     savingPorts = false
                     if (result.optBoolean("ok")) {
                       ports = payload
-                      notify(R.string.saved_apply_after_restart)
                     } else {
                       val detail = result.optString("error").trim()
                       notifyText(detail.ifBlank { context.getString(R.string.save_failed) })
@@ -532,7 +541,7 @@ internal fun UrnetworkSection(
               }
             }
             settings?.let { currentSettings ->
-              UrTechnicalCard(currentSettings, savingSettings) { next -> saveSettings(next) }
+              UrTechnicalCard(currentSettings, savingSettings) { next -> saveSettings(next, notifyOnSuccess = false) }
             }
           }
         }
@@ -1109,8 +1118,7 @@ private fun UrPortsTab(
   routeMode: String,
   tun: String,
   settingsAvailable: Boolean,
-  onRouteChange: (String, String) -> Unit,
-  onInvalidPort: () -> Unit,
+  onRouteChange: (String, String, Boolean) -> Unit,
   onSave: (JSONObject) -> Unit,
 ) {
   val proxyPort = ports.optInt("proxy_port", 1945)
@@ -1129,33 +1137,25 @@ private fun UrPortsTab(
   var wifi by rememberSaveable(ifaceWifi) { mutableStateOf(ifaceWifi) }
   var tunText by rememberSaveable(tun) { mutableStateOf(tun) }
   val vpnMode = routeMode == "tun2socks"
+  val portsBaseline = remember(ports) { urPortsStateFromJson(ports) }
 
-  fun save() {
-    val proxy = proxyText.trim().toIntOrNull()
-    val t2s = t2sText.trim().toIntOrNull()
-    val web = webText.trim().toIntOrNull()
-    val provider = if (status) providerText.trim().toIntOrNull() else providerPort
-    val used = mutableSetOf<Int>()
-    if (proxy != null) used.add(proxy)
-    if (!vpnMode && t2s != null) used.add(t2s)
-    if (!vpnMode && web != null) used.add(web)
-    if (proxy == null || proxy !in 1..65535 || used.size < (if (vpnMode) 1 else 3) ||
-      (!vpnMode && (t2s == null || t2s !in 1..65535 || web == null || web !in 1..65535)) ||
-      provider == null || (status && (provider !in 1024..65535 || provider in used))
-    ) {
-      onInvalidPort()
-      return
-    }
-    onSave(
-      JSONObject()
-        .put("proxy_port", proxy)
-        .put("t2s_port", t2s ?: t2sPort)
-        .put("t2s_web_port", web ?: t2sWebPort)
-        .put("provider_port", provider)
-        .put("provider_status_enabled", status)
-        .put("iface_mobile", mobile.trim())
-        .put("iface_wifi", wifi.trim()),
-    )
+  // Auto-save: after the input settles, save valid changes silently. Invalid
+  // input is skipped until it becomes valid; a save dropped while another one
+  // is in flight is retried by the baseline update that follows the save.
+  LaunchedEffect(portsBaseline, vpnMode, proxyText, t2sText, webText, providerText, status, mobile, wifi) {
+    delay(URNETWORK_AUTOSAVE_DELAY_MS)
+    val next = urPortsStateFromInputs(
+      vpnMode, proxyText, t2sText, webText, providerText, status, mobile, wifi, portsBaseline,
+    ) ?: return@LaunchedEffect
+    if (next == portsBaseline) return@LaunchedEffect
+    onSave(next.toPayload())
+  }
+
+  LaunchedEffect(tunText, tun, vpnMode) {
+    if (!vpnMode || tunText.trim() == tun) return@LaunchedEffect
+    delay(URNETWORK_AUTOSAVE_DELAY_MS)
+    if (tunText.trim() == tun || !isValidUrTunName(tunText)) return@LaunchedEffect
+    onRouteChange("tun2socks", tunText, true)
   }
 
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1166,29 +1166,24 @@ private fun UrPortsTab(
       icon = Icons.Outlined.Router,
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving && settingsAvailable) { onRouteChange("t2s", tunText) },
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving && settingsAvailable) { onRouteChange("t2s", tunText, false) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        RadioButton(selected = !vpnMode, onClick = { onRouteChange("t2s", tunText) }, enabled = !saving && settingsAvailable)
+        RadioButton(selected = !vpnMode, onClick = { onRouteChange("t2s", tunText, false) }, enabled = !saving && settingsAvailable)
         Text(stringResource(R.string.urnetwork_route_mode_t2s))
       }
       Row(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving && settingsAvailable) { onRouteChange("tun2socks", tunText) },
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !saving && settingsAvailable) { onRouteChange("tun2socks", tunText, false) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        RadioButton(selected = vpnMode, onClick = { onRouteChange("tun2socks", tunText) }, enabled = !saving && settingsAvailable)
+        RadioButton(selected = vpnMode, onClick = { onRouteChange("tun2socks", tunText, false) }, enabled = !saving && settingsAvailable)
         Text(stringResource(R.string.urnetwork_route_mode_tun2socks))
       }
       AnimatedVisibility(visible = vpnMode) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          UrField(tunText, { tunText = it }, R.string.urnetwork_tun_label, saving)
-          Button(
-            onClick = { onRouteChange("tun2socks", tunText) },
-            enabled = !saving && settingsAvailable,
-            modifier = Modifier.align(Alignment.End),
-          ) { Text(stringResource(R.string.common_save)) }
+          UrField(tunText, { tunText = it }, R.string.urnetwork_tun_label)
         }
       }
     }
@@ -1200,13 +1195,13 @@ private fun UrPortsTab(
       )
     } else {
       SettingsCard(title = stringResource(R.string.urnetwork_ports_title), icon = Icons.Outlined.Tune) {
-        UrField(proxyText, { proxyText = it }, R.string.urnetwork_proxy_port_label, saving, KeyboardType.Number)
-        UrField(t2sText, { t2sText = it }, R.string.urnetwork_t2s_port_label, saving, KeyboardType.Number)
-        UrField(webText, { webText = it }, R.string.urnetwork_t2s_web_port_label, saving, KeyboardType.Number)
+        UrField(proxyText, { proxyText = it }, R.string.urnetwork_proxy_port_label, keyboard = KeyboardType.Number)
+        UrField(t2sText, { t2sText = it }, R.string.urnetwork_t2s_port_label, keyboard = KeyboardType.Number)
+        UrField(webText, { webText = it }, R.string.urnetwork_t2s_web_port_label, keyboard = KeyboardType.Number)
       }
       SettingsCard(title = stringResource(R.string.urnetwork_interfaces_title), icon = Icons.Outlined.SettingsEthernet) {
-        UrField(mobile, { mobile = it }, R.string.urnetwork_iface_mobile_label, saving)
-        UrField(wifi, { wifi = it }, R.string.urnetwork_iface_wifi_label, saving)
+        UrField(mobile, { mobile = it }, R.string.urnetwork_iface_mobile_label)
+        UrField(wifi, { wifi = it }, R.string.urnetwork_iface_wifi_label)
       }
     }
     SettingsCard(
@@ -1216,11 +1211,8 @@ private fun UrPortsTab(
       trailing = { Switch(checked = status, enabled = !saving, onCheckedChange = { status = it }) },
     ) {
       AnimatedVisibility(visible = status) {
-        UrField(providerText, { providerText = it }, R.string.urnetwork_provider_status_port, saving, KeyboardType.Number)
+        UrField(providerText, { providerText = it }, R.string.urnetwork_provider_status_port, keyboard = KeyboardType.Number)
       }
-    }
-    Button(onClick = ::save, enabled = !saving, modifier = Modifier.align(Alignment.End)) {
-      Text(stringResource(R.string.common_save))
     }
   }
 }
@@ -1241,13 +1233,29 @@ private fun UrTechnicalCard(
   val apiProxyHint = stringResource(R.string.urnetwork_api_proxy_hint)
   val apiProxyInvalid = stringResource(R.string.urnetwork_api_proxy_invalid)
 
+  // Auto-save: quiet debounce like the other tools' settings. The saved state
+  // is the reference, so a completed save stops the loop and a save dropped
+  // while another one was in flight is retried by the reference update.
+  LaunchedEffect(settings, memory, dnsText, apiProxyText, allowRegistration, noPortMapping) {
+    delay(URNETWORK_AUTOSAVE_DELAY_MS)
+    val next = settings.copy(
+      maxMemory = memory.trim().ifBlank { "512mib" },
+      allowRegistration = allowRegistration,
+      noPortMapping = noPortMapping,
+      dns = dnsText.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() },
+      apiProxy = apiProxyText.trim(),
+    )
+    if (next == settings) return@LaunchedEffect
+    onSave(next)
+  }
+
   SettingsCard(
     title = stringResource(R.string.urnetwork_technical_title),
     body = stringResource(R.string.urnetwork_technical_hint),
     icon = Icons.Outlined.Build,
   ) {
-    UrField(memory, { memory = it }, R.string.urnetwork_max_memory, busy)
-    UrField(dnsText, { dnsText = it }, R.string.urnetwork_dns_label, busy)
+    UrField(memory, { memory = it }, R.string.urnetwork_max_memory)
+    UrField(dnsText, { dnsText = it }, R.string.urnetwork_dns_label)
     ProxyOutboundCard(
       value = apiProxyText,
       onValueChange = { apiProxyText = it },
@@ -1255,7 +1263,7 @@ private fun UrTechnicalCard(
       description = apiProxyDesc,
       hint = apiProxyHint,
       invalid = apiProxyInvalid,
-      enabled = !busy,
+      enabled = true,
     )
     SettingsSwitchCard(
       title = stringResource(R.string.urnetwork_allow_registration),
@@ -1273,21 +1281,6 @@ private fun UrTechnicalCard(
       enabled = !busy,
       onCheckedChange = { noPortMapping = it },
     )
-    Button(
-      onClick = {
-        onSave(
-          settings.copy(
-            maxMemory = memory.trim().ifBlank { "512mib" },
-            allowRegistration = allowRegistration,
-            noPortMapping = noPortMapping,
-            dns = dnsText.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() },
-            apiProxy = apiProxyText.trim(),
-          ),
-        )
-      },
-      enabled = !busy,
-      modifier = Modifier.align(Alignment.End),
-    ) { Text(stringResource(R.string.common_save)) }
   }
 }
 
@@ -1296,7 +1289,7 @@ private fun UrField(
   value: String,
   onValueChange: (String) -> Unit,
   label: Int,
-  busy: Boolean,
+  busy: Boolean = false,
   keyboard: KeyboardType = KeyboardType.Text,
 ) {
   OutlinedTextField(
@@ -1308,4 +1301,77 @@ private fun UrField(
     keyboardOptions = KeyboardOptions(keyboardType = keyboard),
     modifier = Modifier.fillMaxWidth(),
   )
+}
+
+private data class UrPortsState(
+  val proxyPort: Int,
+  val t2sPort: Int,
+  val t2sWebPort: Int,
+  val providerPort: Int,
+  val statusEnabled: Boolean,
+  val ifaceMobile: String,
+  val ifaceWifi: String,
+)
+
+private fun urPortsStateFromJson(ports: JSONObject): UrPortsState = UrPortsState(
+  proxyPort = ports.optInt("proxy_port", 1945),
+  t2sPort = ports.optInt("t2s_port", 1947),
+  t2sWebPort = ports.optInt("t2s_web_port", 1948),
+  providerPort = ports.optInt("provider_port", 1946),
+  statusEnabled = ports.optBoolean("provider_status_enabled"),
+  ifaceMobile = ports.optString("iface_mobile", "auto").trim(),
+  ifaceWifi = ports.optString("iface_wifi", "auto").trim(),
+)
+
+// Same port validation the save button applied; null when the current input is
+// not saveable, so auto-save silently waits for valid input.
+private fun urPortsStateFromInputs(
+  vpnMode: Boolean,
+  proxyText: String,
+  t2sText: String,
+  webText: String,
+  providerText: String,
+  status: Boolean,
+  mobile: String,
+  wifi: String,
+  loaded: UrPortsState,
+): UrPortsState? {
+  val proxy = proxyText.trim().toIntOrNull()
+  val t2s = t2sText.trim().toIntOrNull()
+  val web = webText.trim().toIntOrNull()
+  val provider = if (status) providerText.trim().toIntOrNull() else loaded.providerPort
+  val used = mutableSetOf<Int>()
+  if (proxy != null) used.add(proxy)
+  if (!vpnMode && t2s != null) used.add(t2s)
+  if (!vpnMode && web != null) used.add(web)
+  if (proxy == null || proxy !in 1..65535 || used.size < (if (vpnMode) 1 else 3)) return null
+  if (!vpnMode && (t2s == null || t2s !in 1..65535 || web == null || web !in 1..65535)) return null
+  if (provider == null || (status && (provider !in 1024..65535 || provider in used))) return null
+  return UrPortsState(
+    proxyPort = proxy,
+    t2sPort = t2s ?: loaded.t2sPort,
+    t2sWebPort = web ?: loaded.t2sWebPort,
+    providerPort = provider,
+    statusEnabled = status,
+    ifaceMobile = mobile.trim(),
+    ifaceWifi = wifi.trim(),
+  )
+}
+
+private fun UrPortsState.toPayload(): JSONObject = JSONObject()
+  .put("proxy_port", proxyPort)
+  .put("t2s_port", t2sPort)
+  .put("t2s_web_port", t2sWebPort)
+  .put("provider_port", providerPort)
+  .put("provider_status_enabled", statusEnabled)
+  .put("iface_mobile", ifaceMobile)
+  .put("iface_wifi", ifaceWifi)
+
+// Mirrors the daemon's tun name rules: is_valid_ifname + is_forbidden_tun_name.
+private fun isValidUrTunName(raw: String): Boolean {
+  val s = raw.trim()
+  if (s.isEmpty() || s.length > 15) return false
+  if (!s.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '.' || it == '-' }) return false
+  if (s == "lo" || s == "dummy0") return false
+  return listOf("wlan", "rmnet", "ccmni", "eth", "ap", "rndis").none { s.startsWith(it) }
 }

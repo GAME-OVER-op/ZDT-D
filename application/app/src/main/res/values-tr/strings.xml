@@ -2787,6 +2787,7 @@ Kalan neden muhtemelen daemon/API tarafındadır. Kesin yazma hatası için daem
     <string name="urnetwork_workaround_failed">Sunucu isteği tamamlayamadı.</string>
     <string name="urnetwork_api_proxy_title">API çıkışı (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">Daemonın URnetwork API\'sine ulaşmak için kullandığı SOCKS5/HTTP(S) proxy. Tek proxy URL\'si, virgülle ayrılmış birden çok URL, düz metin proxy listesine giden bir URL veya cihazda kayıtlı liste dosyasının mutlak yolu belirtilebilir.</string>
+    <string name="urnetwork_autosave_hint">Otomatik kaydetme etkin. Değişiklikler hizmet yeniden başlatıldıktan sonra uygulanır.</string>
     <string name="urnetwork_api_proxy_invalid">Şemalı proxy URL\'leri kullanın: http://, https://, socks5:// veya socks5h://. Ayrıca düz metin listeye giden http(s) URL veya / ile başlayan mutlak yerel yol.</string>
     <string name="urnetwork_account_hint">Oturum açtıktan sonra kullanılabilir</string>
     <string name="urnetwork_account_providers">Sağlayıcı kontrolleri: %1$d</string>

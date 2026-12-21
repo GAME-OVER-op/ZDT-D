@@ -2788,6 +2788,7 @@ La causa restante probablemente está en el daemon/API. Revisa los registros del
     <string name="urnetwork_workaround_failed">El servidor no pudo completar la solicitud.</string>
     <string name="urnetwork_api_proxy_title">Salida API (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">Proxy SOCKS5/HTTP(S) que el demonio usa para alcanzar la API de URnetwork. Puede indicar una URL de proxy, varias separadas por comas, una URL a una lista de proxies en texto o una ruta absoluta a un archivo de lista guardado en el dispositivo.</string>
+    <string name="urnetwork_autosave_hint">El autoguardado está activado. Los cambios se aplican tras reiniciar el servicio.</string>
     <string name="urnetwork_api_proxy_invalid">Use URLs de proxy con esquema: http://, https://, socks5:// o socks5h://. También una URL http(s) a una lista en texto o una ruta local absoluta que empiece por /.</string>
     <string name="urnetwork_account_hint">Disponible después de iniciar sesión</string>
     <string name="urnetwork_account_providers">Comprobaciones de proveedores: %1$d</string>

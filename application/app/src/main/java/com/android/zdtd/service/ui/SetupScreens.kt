@@ -2423,10 +2423,9 @@ private fun OnlineComponentSelectionCard(
   dense: Boolean = false,
 ) {
   var showDialog by rememberSaveable { mutableStateOf(false) }
-  val isRussian = rememberIsRussianAppLanguage()
   val urnetwork = RootBinaryComponentCatalog.urnetwork
   val all = RootBinaryComponentCatalog.moduleComponents.filter { spec ->
-    spec != urnetwork || (!isRussian && spec.supportsDevice())
+    spec != urnetwork || spec.supportsDevice()
   }
   // sing-box-lx and tg-ws-proxy are optional too. They have dedicated installers,
   // so they are not in the generic catalog, but they still must be selectable

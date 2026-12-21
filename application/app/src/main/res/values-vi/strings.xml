@@ -2787,6 +2787,7 @@ Nguyên nhân còn lại có thể nằm ở phía daemon/API. Kiểm tra nhật
     <string name="urnetwork_workaround_failed">Máy chủ không thể hoàn tất yêu cầu.</string>
     <string name="urnetwork_api_proxy_title">Đường ra API (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">Proxy SOCKS5/HTTP(S) mà daemon dùng để tới API của URnetwork. Bạn có thể chỉ định một URL proxy, nhiều URL cách nhau bằng dấu phẩy, URL tới danh sách proxy dạng văn bản, hoặc đường dẫn tuyệt đối tới tệp danh sách đã lưu trên thiết bị.</string>
+    <string name="urnetwork_autosave_hint">Tự động lưu đang bật. Các thay đổi sẽ được áp dụng sau khi khởi động lại dịch vụ.</string>
     <string name="urnetwork_api_proxy_invalid">Dùng URL proxy có scheme: http://, https://, socks5:// hoặc socks5h://. Cũng là URL http(s) tới danh sách văn bản hoặc đường dẫn cục bộ tuyệt đối bắt đầu bằng /.</string>
     <string name="urnetwork_account_hint">Khả dụng sau khi đăng nhập</string>
     <string name="urnetwork_account_providers">Số lần kiểm tra nhà cung cấp: %1$d</string>

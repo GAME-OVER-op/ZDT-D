@@ -2787,6 +2787,7 @@ APatch：10700+</string>
     <string name="urnetwork_workaround_failed">服务器无法完成请求。</string>
     <string name="urnetwork_api_proxy_title">API 出站 (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">守护进程访问 URnetwork API 时使用的 SOCKS5/HTTP(S) 代理。可填写一个代理 URL、多个以逗号分隔的 URL、指向文本代理列表的 URL，或设备上已有列表文件的绝对路径。</string>
+    <string name="urnetwork_autosave_hint">已启用自动保存。更改将在服务重启后生效。</string>
     <string name="urnetwork_api_proxy_invalid">请使用带 scheme 的代理 URL：http://、https://、socks5:// 或 socks5h://。也可以是文本列表的 http(s) URL 或以 / 开头的绝对本地路径。</string>
     <string name="urnetwork_account_hint">登录后可用</string>
     <string name="urnetwork_account_providers">供应商检查：%1$d</string>

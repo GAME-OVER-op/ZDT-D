@@ -2792,6 +2792,7 @@ APatch: ‏10700+</string>
     <string name="urnetwork_workaround_failed">تعذّر على الخادم إكمال الطلب.</string>
     <string name="urnetwork_api_proxy_title">مخرج API (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">بروكسي SOCKS5/HTTP(S) تستخدمه الخدمة للوصول إلى API الخاصة بـ URnetwork. يمكنك تحديد عنوان بروكسي واحد أو عدة عناوين مفصولة بفواصل أو عنوان URL لقائمة بروكسي نصية أو مسار مطلق لملف قائمة محفوظ على الجهاز.</string>
+    <string name="urnetwork_autosave_hint">الحفظ التلقائي مُفعَّل. تُطبَّق التغييرات بعد إعادة تشغيل الخدمة.</string>
     <string name="urnetwork_api_proxy_invalid">استخدم عناوين بروكسي مع مخطط: http:// أو https:// أو socks5:// أو socks5h://. كما يمكن استخدام عنوان http(s) لقائمة نصية أو مسار محلي مطلق يبدأ بـ /.</string>
     <string name="urnetwork_account_hint">متاح بعد تسجيل الدخول</string>
     <string name="urnetwork_account_providers">فحوصات المزودين: %1$d</string>

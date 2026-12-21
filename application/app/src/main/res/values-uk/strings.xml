@@ -2790,6 +2790,7 @@ APatch: 10700+</string>
     <string name="urnetwork_workaround_failed">Сервер не зміг виконати запит.</string>
     <string name="urnetwork_api_proxy_title">Вихідний канал API (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">Проксі SOCKS5/HTTP(S), через який демон звертається до API URnetwork. Можна вказати одну URL проксі, кілька через кому, URL текстового списку проксі або абсолютний шлях до файлу списку на пристрої.</string>
+    <string name="urnetwork_autosave_hint">Автозбереження увімкнено. Зміни застосуються після перезапуску служби.</string>
     <string name="urnetwork_api_proxy_invalid">Використовуйте URL проксі зі схемою: http://, https://, socks5:// або socks5h://. Також http(s)-URL текстового списку або абсолютний локальний шлях, що починається з /.</string>
     <string name="urnetwork_account_hint">Доступно після входу</string>
     <string name="urnetwork_account_providers">Перевірки провайдерів: %1$d</string>

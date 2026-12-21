@@ -2788,6 +2788,7 @@ ZDT-D को सही तरह इंस्टॉल करने के ल�
     <string name="urnetwork_workaround_failed">सर्वर अनुरोध पूरा नहीं कर सका।</string>
     <string name="urnetwork_api_proxy_title">API आउटबाउंड (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">SOCKS5/HTTP(S) प्रॉक्सी जिसका उपयोग डेमन URnetwork API तक पहुँचने के लिए करता है। आप एक प्रॉक्सी URL, कॉमा से अलग कई URL, सादे टेक्स्ट प्रॉक्सी सूची का URL, या डिवाइस पर सहेजी गई सूची फ़ाइल का पूर्ण पथ निर्दिष्ट कर सकते हैं।</string>
+    <string name="urnetwork_autosave_hint">ऑटो-सेव सक्षम है। परिवर्तन सेवा पुनः प्रारंभ के बाद लागू होते हैं।</string>
     <string name="urnetwork_api_proxy_invalid">स्कीम के साथ प्रॉक्सी URL उपयोग करें: http://, https://, socks5:// या socks5h://। साथ ही http(s) URL से टेक्स्ट सूची या / से शुरू होने वाला पूर्ण स्थानीय पथ।</string>
     <string name="urnetwork_account_hint">साइन इन के बाद उपलब्ध</string>
     <string name="urnetwork_account_providers">प्रदाता जाँच: %1$d</string>

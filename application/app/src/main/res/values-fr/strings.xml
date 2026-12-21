@@ -2788,6 +2788,7 @@ La cause restante se situe probablement côté daemon/API. Consultez les journau
     <string name="urnetwork_workaround_failed">Le serveur n\'a pas pu traiter la requête.</string>
     <string name="urnetwork_api_proxy_title">Sortie API (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">Proxy SOCKS5/HTTP(S) utilisé par le démon pour joindre l\'API URnetwork. Une URL de proxy, plusieurs URLs séparées par des virgules, une URL vers une liste de proxies en texte ou un chemin absolu vers un fichier de liste déjà présent sur l\'appareil.</string>
+    <string name="urnetwork_autosave_hint">L\'enregistrement automatique est activé. Les changements s\'appliquent après le redémarrage du service.</string>
     <string name="urnetwork_api_proxy_invalid">Utilisez des URLs de proxy avec schéma : http://, https://, socks5:// ou socks5h://. Aussi une URL http(s) vers une liste texte ou un chemin local absolu commençant par /.</string>
     <string name="urnetwork_account_hint">Disponible après connexion</string>
     <string name="urnetwork_account_providers">Vérifications de fournisseurs : %1$d</string>

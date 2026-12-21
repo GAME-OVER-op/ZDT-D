@@ -2787,6 +2787,7 @@ Penyebab yang tersisa kemungkinan berada di sisi daemon/API. Periksa log daemon 
     <string name="urnetwork_workaround_failed">Server gagal menyelesaikan permintaan.</string>
     <string name="urnetwork_api_proxy_title">Keluaran API (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">Proksi SOCKS5/HTTP(S) yang dipakai daemon untuk mencapai API URnetwork. Anda bisa menentukan satu URL proksi, beberapa URL dipisah koma, URL ke daftar proksi teks, atau jalur absolut file daftar yang tersimpan di perangkat.</string>
+    <string name="urnetwork_autosave_hint">Simpan otomatis aktif. Perubahan diterapkan setelah layar dimulai ulang.</string>
     <string name="urnetwork_api_proxy_invalid">Gunakan URL proksi dengan skema: http://, https://, socks5:// atau socks5h://. Juga URL http(s) ke daftar teks atau jalur lokal absolut yang diawali /.</string>
     <string name="urnetwork_account_hint">Tersedia setelah masuk</string>
     <string name="urnetwork_account_providers">Pemeriksaan penyedia: %1$d</string>

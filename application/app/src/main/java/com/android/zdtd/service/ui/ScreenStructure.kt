@@ -38,7 +38,7 @@ import com.android.zdtd.service.RootConfigManager
 /**
  * True when the app is effectively Russian: either an explicit Russian mode,
  * or auto mode following a Russian system locale. Shared by features that are
- * shown only to one language group (support author link, URnetwork).
+ * shown only to one language group (support author link).
  */
 @Composable
 internal fun rememberIsRussianAppLanguage(): Boolean {

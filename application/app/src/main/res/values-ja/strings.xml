@@ -2787,6 +2787,7 @@ ZDT-D を正しくインストールするには、metamodule が正常に動作
     <string name="urnetwork_workaround_failed">サーバーがリクエストを完了できませんでした。</string>
     <string name="urnetwork_api_proxy_title">API アウトバウンド (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">デーモンが URnetwork API に到達するために使う SOCKS5/HTTP(S) プロキシー。プロキシー URL を 1 つ、カンマ区切りで複数、テキスト形式プロキシーリストの URL、または端末に保存済みのリストファイルへの絶対パスを指定できます。</string>
+    <string name="urnetwork_autosave_hint">自動保存が有効です。変更はサービスの再起動後に適用されます。</string>
     <string name="urnetwork_api_proxy_invalid">スキーム付きのプロキシー URL を使用してください: http://、https://、socks5://、socks5h://。テキストリストへの http(s) URL または / で始まる絶対ローカルパスも可能です。</string>
     <string name="urnetwork_account_hint">サインイン後に利用可能</string>
     <string name="urnetwork_account_providers">プロバイダーチェック: %1$d</string>

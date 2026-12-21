@@ -39,10 +39,6 @@ pub(crate) struct ProviderUi {
     pub tier: i32,
     #[serde(default)]
     pub country: String,
-    #[serde(default)]
-    pub lat: f64,
-    #[serde(default)]
-    pub lon: f64,
 }
 
 fn clean(value: Option<&str>, limit: usize) -> String {
@@ -173,8 +169,6 @@ pub(crate) fn find_providers(location_id: &str, count: u16) -> Result<Vec<Provid
                 speed: 0,
                 tier: 0,
                 country: String::new(),
-                lat: 0.0,
-                lon: 0.0,
             });
         }
     }
@@ -211,9 +205,6 @@ pub(crate) fn find_providers2(
             continue;
         }
         let location = row.get("location").and_then(Value::as_object);
-        let coordinates = location.and_then(|l| {
-            l.get("city_coordinates").or_else(|| l.get("region_coordinates"))
-        }).and_then(Value::as_object);
         out.push(ProviderUi {
             id,
             speed: row.get("estimated_bytes_per_second").and_then(Value::as_i64).unwrap_or(0),
@@ -222,8 +213,6 @@ pub(crate) fn find_providers2(
                 .and_then(|l| l.get("country").and_then(Value::as_str))
                 .map(|v| clean(Some(v), 64))
                 .unwrap_or_default(),
-            lat: coordinates.and_then(|c| c.get("lat").and_then(Value::as_f64)).unwrap_or(0.0),
-            lon: coordinates.and_then(|c| c.get("lon").and_then(Value::as_f64)).unwrap_or(0.0),
         });
     }
     Ok(out)

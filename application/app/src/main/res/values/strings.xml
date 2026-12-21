@@ -2908,7 +2908,8 @@ Protection does not work in hotspot mode. If hotspot is enabled and sing-box is 
     <string name="urnetwork_provider_item">Provider %1$d</string>
     <string name="urnetwork_provider_count">%1$d providers</string>
     <string name="urnetwork_use_exit">Use this exit</string>
-    <string name="urnetwork_mini_map_title">URnetwork exits</string>
+    <string name="urnetwork_mini_map_title">URnetwork</string>
+    <string name="urnetwork_connection_label">Connection to providers</string>
     <string name="urnetwork_account_title">Account statistics</string>
     <string name="urnetwork_account_hint">Available after sign-in</string>
     <string name="urnetwork_account_stats">Shared %1$s MiB · rank %2$d · reliability %3$s</string>

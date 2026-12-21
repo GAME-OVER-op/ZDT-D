@@ -127,6 +127,26 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
     let proxy_bin = find_module_binary("proxy-socks")?;
     let setting = load_setting();
     let ports = load_ports();
+
+    // proxy-socks prints a location list and refuses to start when a requested
+    // country/region/city is no longer known to the API. Clear stale selections
+    // so the network picks an available exit instead of a headless prompt.
+    let known_locations = crate::programs::urnetwork::locations::list_locations().unwrap_or_default();
+    let location_known = |value: &str| {
+        let value = value.trim();
+        !value.is_empty() && known_locations.iter().any(|location| {
+            location.name.eq_ignore_ascii_case(value) || location.country_code.eq_ignore_ascii_case(value)
+        })
+    };
+    let mut country = setting.country.trim().to_string();
+    let mut region = setting.region.trim().to_string();
+    let mut city = setting.city.trim().to_string();
+    for (label, value) in [("country", &mut country), ("region", &mut region), ("city", &mut city)] {
+        if !value.is_empty() && !location_known(value) {
+            info!("urnetwork: unknown {} {:?}; using best-available exit", label, value);
+            value.clear();
+        }
+    }
     if ports.proxy_port == 0 || ports.t2s_port == 0 || ports.proxy_port == ports.t2s_port {
         anyhow::bail!("urnetwork: invalid ports");
     }
@@ -182,9 +202,9 @@ pub(crate) fn start_if_enabled_with_settings(api_settings: &settings::ApiSetting
         &proxy_bin,
         ports.proxy_port,
         &jwt,
-        &setting.country,
-        &setting.region,
-        &setting.city,
+        &country,
+        &region,
+        &city,
         &setting.provider_id,
         &log_dir().join("proxy-socks.log"),
     )?;

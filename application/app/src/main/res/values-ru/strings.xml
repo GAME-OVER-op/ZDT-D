@@ -2907,7 +2907,8 @@ APatch: 10700+</string>
     <string name="urnetwork_provider_item">Провайдер %1$d</string>
     <string name="urnetwork_provider_count">провайдеров: %1$d</string>
     <string name="urnetwork_use_exit">Использовать эту точку</string>
-    <string name="urnetwork_mini_map_title">Точки выхода URnetwork</string>
+    <string name="urnetwork_mini_map_title">URnetwork</string>
+    <string name="urnetwork_connection_label">Подключение к провайдерам</string>
     <string name="urnetwork_account_title">Статистика аккаунта</string>
     <string name="urnetwork_account_hint">Доступно после входа</string>
     <string name="urnetwork_account_stats">Отдано %1$s МиБ · ранг %2$d · надёжность %3$s</string>

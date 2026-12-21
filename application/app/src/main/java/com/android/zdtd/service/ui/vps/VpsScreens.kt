@@ -81,6 +81,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -801,6 +802,17 @@ data class UrnetworkUiCallbacks(
   val loadProviders: (String) -> Unit,
   val chooseExit: (VpsUrnetworkLocationOption?, VpsUrnetworkProviderOption?) -> Unit,
   val clearPickerError: () -> Unit,
+  val acceptWorkaround: () -> Unit,
+  val declineWorkaround: () -> Unit,
+  val toggleWorkaroundMode: (String) -> Unit,
+  val setWorkaroundProxyHost: (String) -> Unit,
+  val setWorkaroundProxyPort: (String) -> Unit,
+  val setWorkaroundProxyUser: (String) -> Unit,
+  val setWorkaroundProxyPass: (String) -> Unit,
+  val setWorkaroundSubscription: (String) -> Unit,
+  val setWorkaroundConfig: (String) -> Unit,
+  val sendCodeViaServer: () -> Unit,
+  val verifyCodeViaServer: () -> Unit,
 ) {
   companion object {
     fun from(viewModel: VpsViewModel): UrnetworkUiCallbacks = UrnetworkUiCallbacks(
@@ -822,6 +834,17 @@ data class UrnetworkUiCallbacks(
       loadProviders = { locationId -> viewModel.loadUrnetworkProviders(locationId) },
       chooseExit = { location, provider -> viewModel.chooseUrnetworkExit(location, provider) },
       clearPickerError = { viewModel.clearUrnetworkPickerError() },
+      acceptWorkaround = { viewModel.acceptUrnetworkWorkaround() },
+      declineWorkaround = { viewModel.declineUrnetworkWorkaround() },
+      toggleWorkaroundMode = { mode -> viewModel.toggleUrnetworkWorkaroundMode(mode) },
+      setWorkaroundProxyHost = { value -> viewModel.setUrnetworkWorkaroundProxyHost(value) },
+      setWorkaroundProxyPort = { value -> viewModel.setUrnetworkWorkaroundProxyPort(value) },
+      setWorkaroundProxyUser = { value -> viewModel.setUrnetworkWorkaroundProxyUser(value) },
+      setWorkaroundProxyPass = { value -> viewModel.setUrnetworkWorkaroundProxyPass(value) },
+      setWorkaroundSubscription = { value -> viewModel.setUrnetworkWorkaroundSubscription(value) },
+      setWorkaroundConfig = { value -> viewModel.setUrnetworkWorkaroundConfig(value) },
+      sendCodeViaServer = { viewModel.sendUrnetworkCodeViaServer() },
+      verifyCodeViaServer = { viewModel.verifyUrnetworkCodeViaServer() },
     )
   }
 }
@@ -1076,6 +1099,15 @@ fun UrnetworkSettingsFields(
   }
 }
 
+// Labels for the workaround methods. The user selects one or several,
+// enters the values, and the auth request is repeated from the VPS.
+@Composable
+private fun workaroundModeLabel(mode: String) = when (mode) {
+  "proxy" -> stringResource(R.string.urnetwork_workaround_mode_proxy)
+  "vless" -> stringResource(R.string.urnetwork_workaround_mode_vless)
+  else -> stringResource(R.string.urnetwork_workaround_mode_subscription)
+}
+
 @Composable
 fun UrnetworkSetupDialog(
   state: UrnetworkSetupUiState,
@@ -1090,6 +1122,11 @@ fun UrnetworkSetupDialog(
   val onShare = callbacks.setShare
   val onRouting = callbacks.chooseRouting
   val onDismiss = callbacks.dismissSetup
+  val onAcceptWorkaround = callbacks.acceptWorkaround
+  val onDeclineWorkaround = callbacks.declineWorkaround
+  val onToggleMode = callbacks.toggleWorkaroundMode
+  val onSendViaServer = callbacks.sendCodeViaServer
+  val onVerifyViaServer = callbacks.verifyCodeViaServer
   val step = state.step
   val busy = state.busy
   var showExitPicker by remember { mutableStateOf(false) }
@@ -1109,6 +1146,9 @@ fun UrnetworkSetupDialog(
     VpsUrnetworkSetupStep.SHARE -> stringResource(R.string.urnetwork_setup_share_title)
     VpsUrnetworkSetupStep.ROUTING -> stringResource(R.string.urnetwork_setup_routing_title)
     VpsUrnetworkSetupStep.DONE -> stringResource(R.string.urnetwork_setup_done)
+    VpsUrnetworkSetupStep.WORKAROUND_PROMPT -> stringResource(R.string.urnetwork_workaround_title)
+    VpsUrnetworkSetupStep.WORKAROUND_SETUP -> stringResource(R.string.urnetwork_workaround_setup_title)
+    VpsUrnetworkSetupStep.SERVER_CODE -> stringResource(R.string.urnetwork_setup_code_title)
     else -> stringResource(R.string.vps_service_urnetwork)
   }
 
@@ -1153,6 +1193,78 @@ fun UrnetworkSetupDialog(
               modifier = Modifier.fillMaxWidth(),
             )
             TextButton(enabled = !busy, onClick = onSendCode) {
+              Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(stringResource(R.string.urnetwork_setup_code_resend))
+            }
+          }
+          VpsUrnetworkSetupStep.WORKAROUND_PROMPT -> {
+            Text(stringResource(R.string.urnetwork_workaround_body), style = MaterialTheme.typography.bodyMedium)
+          }
+          VpsUrnetworkSetupStep.WORKAROUND_SETUP -> {
+            Text(stringResource(R.string.urnetwork_workaround_setup_body), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              listOf("proxy", "vless", "subscription").forEach { mode ->
+                FilterChip(
+                  selected = mode in state.workaround.modes,
+                  onClick = { onToggleMode(mode) },
+                  enabled = !busy,
+                  label = { Text(workaroundModeLabel(mode)) },
+                )
+              }
+            }
+            if ("proxy" in state.workaround.modes) {
+              OutlinedTextField(
+                value = state.workaround.proxyHost,
+                onValueChange = callbacks.setWorkaroundProxyHost,
+                label = { Text(stringResource(R.string.urnetwork_workaround_proxy_host)) },
+                singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+              )
+              OutlinedTextField(
+                value = state.workaround.proxyPort,
+                onValueChange = callbacks.setWorkaroundProxyPort,
+                label = { Text(stringResource(R.string.urnetwork_workaround_proxy_port)) },
+                singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+              )
+              OutlinedTextField(
+                value = state.workaround.proxyUser,
+                onValueChange = callbacks.setWorkaroundProxyUser,
+                label = { Text(stringResource(R.string.urnetwork_workaround_proxy_user)) },
+                singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+              )
+              OutlinedTextField(
+                value = state.workaround.proxyPass,
+                onValueChange = callbacks.setWorkaroundProxyPass,
+                label = { Text(stringResource(R.string.urnetwork_workaround_proxy_pass)) },
+                singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+              )
+            }
+            if ("vless" in state.workaround.modes) {
+              OutlinedTextField(
+                value = state.workaround.configJson,
+                onValueChange = callbacks.setWorkaroundConfig,
+                label = { Text(stringResource(R.string.urnetwork_workaround_vless)) },
+                enabled = !busy, minLines = 3, modifier = Modifier.fillMaxWidth(),
+              )
+            }
+            if ("subscription" in state.workaround.modes) {
+              OutlinedTextField(
+                value = state.workaround.subscription,
+                onValueChange = callbacks.setWorkaroundSubscription,
+                label = { Text(stringResource(R.string.urnetwork_workaround_subscription)) },
+                singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+              )
+            }
+          }
+          VpsUrnetworkSetupStep.SERVER_CODE -> {
+            Text(stringResource(R.string.urnetwork_workaround_code_body), style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(
+              value = state.code.orEmpty(),
+              onValueChange = onCodeChange,
+              label = { Text(stringResource(R.string.urnetwork_setup_code_hint)) },
+              singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(enabled = !busy, onClick = onSendViaServer) {
               Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
               Spacer(Modifier.width(6.dp))
               Text(stringResource(R.string.urnetwork_setup_code_resend))
@@ -1254,6 +1366,24 @@ fun UrnetworkSetupDialog(
           Spacer(Modifier.width(6.dp))
           Text(stringResource(R.string.urnetwork_setup_routing_yes))
         }
+        VpsUrnetworkSetupStep.WORKAROUND_PROMPT -> Button(enabled = !busy, onClick = onAcceptWorkaround) {
+          Text(stringResource(R.string.common_yes))
+        }
+        VpsUrnetworkSetupStep.WORKAROUND_SETUP -> Button(enabled = !busy, onClick = onSendViaServer) {
+          if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+          else Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(stringResource(R.string.urnetwork_workaround_retry))
+        }
+        VpsUrnetworkSetupStep.SERVER_CODE -> Button(
+          enabled = !busy && state.code.orEmpty().isNotBlank(),
+          onClick = onVerifyViaServer,
+        ) {
+          if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+          else Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(stringResource(R.string.urnetwork_setup_code_verify))
+        }
         else -> TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
       }
     },
@@ -1270,6 +1400,11 @@ fun UrnetworkSetupDialog(
         }
         VpsUrnetworkSetupStep.ROUTING -> OutlinedButton(enabled = !busy, onClick = { onRouting(false) }) {
           Text(stringResource(R.string.urnetwork_setup_routing_no))
+        }
+        VpsUrnetworkSetupStep.WORKAROUND_PROMPT,
+        VpsUrnetworkSetupStep.WORKAROUND_SETUP,
+        VpsUrnetworkSetupStep.SERVER_CODE -> OutlinedButton(enabled = !busy, onClick = onDeclineWorkaround) {
+          Text(stringResource(R.string.common_no))
         }
         else -> Unit
       }

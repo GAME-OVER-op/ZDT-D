@@ -2647,6 +2647,285 @@ show_logs() {
   journalctl -u "$unit" -n 150 --no-pager
 }
 
+# --- URnetwork authentication with a user supplied workaround -----------------
+# The phone can fail to reach api.bringyour.com (timeout). In that case the
+# wizard asks the user for an outbound (plain proxy, a VLESS config or a
+# subscription) and repeats the auth request from the VPS through it.
+# Nothing is hard-coded here: every endpoint/credential comes from the JSON
+# spec supplied by the user at runtime.
+ZDT_AUTH_RELAY_DIR="$ZDT_STATE/urnetwork-auth-relay"
+ZDT_AUTH_RELAY_PORT=9443
+
+zdt_auth_relay_stop() {
+  local pidfile="$ZDT_AUTH_RELAY_DIR/relay.pid"
+  [[ -f $pidfile ]] || return 0
+  local pid
+  pid=$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)
+  if [[ $pid =~ ^[0-9]+$ ]]; then
+    kill "$pid" 2>/dev/null || true
+    sleep 1
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$pidfile"
+}
+
+zdt_auth_relay_write_python() {
+  mkdir -p "$ZDT_AUTH_RELAY_DIR"
+  cat > "$ZDT_AUTH_RELAY_DIR/relay.py" <<'PYEOF'
+import base64, json, os, socket, ssl, subprocess, sys, threading, time, urllib.parse, urllib.request
+
+spec_path, port_s = sys.argv[1], sys.argv[2]
+root = os.path.dirname(spec_path)
+spec = json.load(open(spec_path))
+port = int(port_s)
+
+def log(msg):
+    sys.stderr.write("ZDT_INFO=" + str(msg).replace("\n", " ") + "\n")
+
+def proxy_tuple():
+    p = spec.get("proxy") or {}
+    host, pport = p.get("host", ""), int(p.get("port") or 0)
+    if not host or not pport:
+        return None
+    return (host, pport, p.get("user", ""), p.get("pass", ""))
+
+def http_connect(upstream, host, target_port):
+    s = socket.create_connection(upstream[:2], timeout=15)
+    lines = ["CONNECT %s:%d HTTP/1.1" % (host, target_port),
+             "Host: %s:%d" % (host, target_port)]
+    if upstream[2]:
+        token = base64.b64encode(("%s:%s" % (upstream[2], upstream[3])).encode()).decode()
+        lines.append("Proxy-Authorization: Basic " + token)
+    s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+    head = b""
+    while b"\r\n\r\n" not in head:
+        chunk = s.recv(4096)
+        if not chunk:
+            s.close()
+            raise RuntimeError("empty CONNECT reply")
+        head += chunk
+    if b" 200 " not in head.split(b"\r\n", 1)[0]:
+        s.close()
+        raise RuntimeError("CONNECT refused")
+    rest = head.split(b"\r\n\r\n", 1)[1]
+    if rest:
+        s._rest = rest
+    return s
+
+def pipe(a, b):
+    try:
+        while True:
+            data = a.recv(65536)
+            if not data:
+                break
+            b.sendall(data)
+    except Exception:
+        pass
+    try:
+        b.shutdown(socket.SHUT_WR)
+    except Exception:
+        pass
+
+def vless_to_config(url, mixed_port):
+    u = urllib.parse.urlparse(url)
+    q = urllib.parse.parse_qs(u.query)
+    def first(k, d=""):
+        return urllib.parse.unquote(q.get(k, [d])[0])
+    return {
+        "log": {"level": "warning"},
+        "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1",
+                      "listen_port": mixed_port, "sniff": True,
+                      "sniff_override_destination": False}],
+        "outbounds": [{
+            "type": "vless", "tag": "proxy", "server": u.hostname,
+            "server_port": int(u.port or 443), "uuid": u.username,
+            "flow": first("flow", "xtls-rprx-vision"),
+            "tls": {"enabled": True, "insecure": False,
+                    "server_name": first("sni", first("host", "")),
+                    "utls": {"enabled": True, "fingerprint": first("fp", "chrome")},
+                    "reality": {"enabled": True, "public_key": first("pbk"),
+                                "short_id": first("sid", "")}},
+        }, {"type": "direct", "tag": "direct"}],
+    }
+
+def candidates():
+    out = []
+    cfg = (spec.get("configJson") or "").strip()
+    if cfg:
+        out.append(("config", cfg))
+    sub = (spec.get("subscription") or "").strip()
+    if sub:
+        try:
+            ctx = ssl.create_default_context()
+            with urllib.request.urlopen(sub, timeout=20, context=ctx) as r:
+                text = r.read(2 * 1024 * 1024).decode("utf-8", "replace")
+        except Exception as exc:
+            log("subscription fetch failed: %s" % exc)
+            text = ""
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("vless://"):
+                out.append(("vless", line))
+    return out
+
+def singbox_binary():
+    path = os.path.join(root, "sing-box")
+    if os.path.exists(path) and os.access(path, os.X_OK):
+        return path
+    url = "https://github.com/SagerNet/sing-box/releases/download/v1.12.14/sing-box-1.12.14-linux-amd64-glibc.tar.gz"
+    archive = os.path.join(root, "sing-box.tar.gz")
+    urllib.request.urlretrieve(url, archive)
+    subprocess.run(["tar", "xzf", archive, "-C", root,
+                    "--strip-components=1", "sing-box-1.12.14-linux-amd64-glibc/sing-box"], check=True)
+    os.chmod(path, 0o755)
+    return path
+
+def start_singbox():
+    mixed = 2065
+    bin_path = singbox_binary()
+    for kind, value in candidates():
+        if kind == "config":
+            cfg = json.loads(value)
+        else:
+            cfg = vless_to_config(value, mixed)
+        for inbound in cfg.get("inbounds", []):
+            if inbound.get("type") == "mixed":
+                inbound["listen"] = "127.0.0.1"
+                inbound["listen_port"] = mixed
+        cfg_path = os.path.join(root, "config.json")
+        with open(cfg_path, "w") as f:
+            json.dump(cfg, f)
+        check = subprocess.run([bin_path, "check", "-c", cfg_path], capture_output=True)
+        if check.returncode != 0:
+            log("sing-box config check failed")
+            continue
+        proc = subprocess.Popen([bin_path, "run", "-c", cfg_path],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        time.sleep(2)
+        probe = subprocess.run(["curl", "-x", "http://127.0.0.1:%d" % mixed, "-4", "-sS",
+                                "--max-time", "12", "-o", "/dev/null", "-w", "%{http_code}",
+                                "https://api.bringyour.com"], capture_output=True)
+        code = probe.stdout.decode().strip()
+        if code and code != "000":
+            log("working auth upstream selected")
+            return proc
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except Exception:
+            proc.kill()
+    raise RuntimeError("no working subscription or VLESS config")
+
+upstream = proxy_tuple()
+proc = None
+if upstream is None:
+    proc = start_singbox()
+    upstream = ("127.0.0.1", 2065, "", "")
+
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", port))
+srv.listen(32)
+
+def handle(client):
+    s = None
+    try:
+        s = http_connect(upstream, "api.bringyour.com", 443)
+        rest = getattr(s, "_rest", b"")
+        if rest:
+            client.sendall(rest)
+        t1 = threading.Thread(target=pipe, args=(client, s), daemon=True)
+        t2 = threading.Thread(target=pipe, args=(s, client), daemon=True)
+        t1.start(); t2.start(); t1.join(); t2.join()
+    except Exception as exc:
+        log("relay: %s" % exc)
+    finally:
+        for item in (client, s):
+            try:
+                if item:
+                    item.close()
+            except Exception:
+                pass
+
+with open(os.path.join(root, "relay.pid"), "w") as f:
+    f.write(str(os.getpid()))
+while True:
+    client, _ = srv.accept()
+    threading.Thread(target=handle, args=(client,), daemon=True).start()
+PYEOF
+}
+
+zdt_auth_vps_request() {
+  local action=$1 email=$2 code=${3:-} spec_b64=${4:-}
+  local dir="$ZDT_AUTH_RELAY_DIR"
+  mkdir -p "$dir"
+  printf '%s' "$spec_b64" | base64 -d > "$dir/spec.json" 2>/dev/null \
+    || { printf 'ZDT_ERROR=Invalid workaround settings\n' >&2; return 1; }
+  zdt_auth_relay_stop
+  zdt_auth_relay_write_python
+  python3 "$dir/relay.py" "$dir/spec.json" "$ZDT_AUTH_RELAY_PORT" \
+    >"$dir/relay.out" 2>"$dir/relay.err" &
+  local relay_pid=$!
+  printf '%s\n' "$relay_pid" > "$dir/relay.pid"
+  local ready=0
+  for _ in $(seq 1 40); do
+    if timeout 1 bash -c "</dev/tcp/127.0.0.1/$ZDT_AUTH_RELAY_PORT" 2>/dev/null; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  if (( ready == 0 )); then
+    printf 'ZDT_ERROR=Unable to start workaround relay: %s\n' \
+      "$(tail -n 3 "$dir/relay.err" | tr '\n' ' ')" >&2
+    zdt_auth_relay_stop
+    return 1
+  fi
+  local payload endpoint
+  payload=$(ZDT_AUTH_EMAIL="$email" ZDT_AUTH_CODE="$code" python3 - <<'PYEOF'
+import json, os
+data = {"user_auth": os.environ["ZDT_AUTH_EMAIL"]}
+code = os.environ.get("ZDT_AUTH_CODE", "")
+if code:
+    data["verify_code"] = code
+print(json.dumps(data))
+PYEOF
+  ) || { zdt_auth_relay_stop; die 'Unable to build authentication request'; }
+  if [[ $action == send ]]; then
+    endpoint="/auth/verify-send"
+  else
+    endpoint="/auth/verify"
+  fi
+  local response
+  response=$(curl -fsS --max-time 30 \
+    --proxy "http://127.0.0.1:$ZDT_AUTH_RELAY_PORT" \
+    -H 'Content-Type: application/json' \
+    --data-binary "$payload" "https://api.bringyour.com$endpoint" 2>"$dir/curl.err") \
+    || { printf 'ZDT_ERROR=URnetwork auth request failed: %s\n' \
+          "$(tail -n 2 "$dir/curl.err" | tr '\n' ' ')" >&2
+         zdt_auth_relay_stop
+         return 1; }
+  local jwt
+  if [[ $action == verify ]]; then
+    jwt=$(printf '%s' "$response" | python3 -c \
+      'import json,sys; d=json.load(sys.stdin); print(d.get("network",{}).get("by_jwt","") or d.get("by_jwt",""))' 2>/dev/null || true)
+    if [[ -z $jwt ]]; then
+      zdt_auth_relay_stop
+      die 'URnetwork did not return a token'
+    fi
+    if [[ ! $jwt =~ ^[A-Za-z0-9_.=-]+$ ]]; then
+      zdt_auth_relay_stop
+      die 'URnetwork returned an invalid token'
+    fi
+    mkdir -p "$URNETWORK_ETC"
+    printf '%s\n' "$jwt" > "$URNETWORK_JWT_FILE"
+    chmod 0600 "$URNETWORK_JWT_FILE"
+    printf 'ZDT_JWT=%s\n' "$jwt"
+  fi
+  zdt_auth_relay_stop
+  info 'URnetwork authentication completed through the workaround'
+}
+
 main() {
   require_root; ensure_dirs
   local action=${1:-}; shift || true
@@ -2673,6 +2952,8 @@ main() {
     list-locations) run_data_command list_locations "${1:?query required}" ;;
     get-settings) get_urnetwork_settings ;;
     set-settings) set_urnetwork_settings "$@" ;;
+    auth-send) zdt_auth_vps_request send "${1:?email required}" "" "${2:-}" ;;
+    auth-verify) zdt_auth_vps_request verify "${1:?email required}" "${2:?code required}" "${3:-}" ;;
     list-profiles) list_profiles "${1:?service required}" ;;
     create-profile)
       check_platform

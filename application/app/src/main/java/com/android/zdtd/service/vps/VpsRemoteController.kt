@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.IOException
 import java.util.Locale
 
 class VpsRemoteController(
@@ -97,6 +99,65 @@ class VpsRemoteController(
       ),
       timeoutMs = 30_000L,
     )
+
+  /**
+   * Ask the VPS to request an auth code. The workaround spec is base64 encoded
+   * so no user supplied URL, path or credential is exposed in the SSH command
+   * line or in logs. The remote script decides which outbound actually works.
+   */
+  suspend fun sendUrnetworkCodeOnServer(
+    server: VpsServer,
+    email: String,
+    workaround: UrnetworkWorkaroundSpec,
+  ): VpsCommandResult = run(
+    server,
+    listOf("auth-send", email, encodeWorkaround(workaround)),
+    timeoutMs = 5 * 60_000L,
+  )
+
+  /** Verify the code on the VPS; the returned JWT is also stored on the server. */
+  suspend fun verifyUrnetworkCodeOnServer(
+    server: VpsServer,
+    email: String,
+    code: String,
+    workaround: UrnetworkWorkaroundSpec,
+  ): Result<String> {
+    val result = run(
+      server,
+      listOf("auth-verify", email, code, encodeWorkaround(workaround)),
+      timeoutMs = 5 * 60_000L,
+    )
+    if (!result.successful) {
+      val message = result.output.lineSequence()
+        .firstOrNull { it.startsWith("ZDT_ERROR=") }
+        ?.substringAfter('=')?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?: result.output.lineSequence().firstOrNull { it.isNotBlank() }
+        ?: "Unable to verify URnetwork code on server"
+      return Result.failure(IOException(message))
+    }
+    val jwt = result.output.lineSequence()
+      .mapNotNull { line ->
+        line.removePrefix("ZDT_JWT=").takeIf { it != line && it.isNotBlank() }
+      }
+      .firstOrNull()
+      ?: return Result.failure(IOException("URnetwork did not return a token"))
+    return Result.success(jwt)
+  }
+
+  private fun encodeWorkaround(workaround: UrnetworkWorkaroundSpec): String {
+    val json = JSONObject()
+    if (workaround.proxyHost.isNotBlank() && workaround.proxyPort.isNotBlank()) {
+      json.put("proxy", JSONObject()
+        .put("host", workaround.proxyHost.trim())
+        .put("port", workaround.proxyPort.trim().toIntOrNull() ?: 0)
+        .put("user", workaround.proxyUser.trim())
+        .put("pass", workaround.proxyPass))
+    }
+    workaround.configJson.takeIf { it.isNotBlank() }?.let { json.put("configJson", it.trim()) }
+    workaround.subscription.takeIf { it.isNotBlank() }?.let { json.put("subscription", it.trim()) }
+    return Base64.encodeToString(json.toString().toByteArray(), Base64.NO_WRAP)
+  }
 
   /** List exit locations offered by the URnetwork backend. */
   suspend fun listUrnetworkCountries(server: VpsServer): List<VpsUrnetworkLocationOption> {

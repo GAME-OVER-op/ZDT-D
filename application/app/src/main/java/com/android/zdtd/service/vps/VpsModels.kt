@@ -209,7 +209,24 @@ data class VpsUrnetworkSettings(
   val apiHosts: String = "api.bringyour.com connect.bringyour.com whodis.bringyour.com extender.bringyour.com api.urnetwork.com connect.urnetwork.com exchange.urnetwork.com",
 )
 
-enum class VpsUrnetworkSetupStep { NONE, EMAIL, CODE, SETTINGS, SHARE, INSTALL, ROUTING, DONE }
+// WORKAROUND_* and SERVER_CODE are only reached when the direct phone request
+// times out. All workaround values come from the user; none are built into the app.
+enum class VpsUrnetworkSetupStep {
+  NONE, EMAIL, CODE, SETTINGS, SHARE, INSTALL, ROUTING, DONE,
+  WORKAROUND_PROMPT, WORKAROUND_SETUP, SERVER_CODE,
+}
+
+/** Values entered by the user when the direct auth request times out.
+ * No endpoint or credential is compiled into the app. */
+data class UrnetworkWorkaroundSpec(
+  val proxyHost: String = "",
+  val proxyPort: String = "",
+  val proxyUser: String = "",
+  val proxyPass: String = "",
+  val configJson: String = "",
+  val subscription: String = "",
+  val modes: Set<String> = emptySet(),
+)
 
 data class UrnetworkSetupUiState(
   val step: VpsUrnetworkSetupStep = VpsUrnetworkSetupStep.NONE,
@@ -227,4 +244,5 @@ data class UrnetworkSetupUiState(
   val providers: List<VpsUrnetworkProviderOption> = emptyList(),
   val pickerLoading: Boolean = false,
   val pickerError: String? = null,
+  val workaround: UrnetworkWorkaroundSpec = UrnetworkWorkaroundSpec(),
 )

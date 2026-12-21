@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.android.zdtd.service.R
 import com.android.zdtd.service.RootConfigManager
+import com.android.zdtd.service.singbox.importer.SingBoxOneLineImporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
 class VpsViewModel(application: Application) : AndroidViewModel(application) {
@@ -318,7 +320,20 @@ class VpsViewModel(application: Application) : AndroidViewModel(application) {
           }
         }
         .onFailure { error ->
-          _urnetworkSetup.update { it.copy(busy = false, error = error.message ?: "Не удалось отправить код") }
+          // Only a timeout opens the workaround path. Any other API error keeps
+          // the existing behaviour so the user still sees the real reason.
+          if (error is SocketTimeoutException) {
+            _urnetworkSetup.update {
+              it.copy(
+                step = VpsUrnetworkSetupStep.WORKAROUND_PROMPT,
+                busy = false,
+                error = null,
+                info = getApplication<Application>().getString(R.string.urnetwork_workaround_timeout),
+              )
+            }
+          } else {
+            _urnetworkSetup.update { it.copy(busy = false, error = error.message ?: "Не удалось отправить код") }
+          }
         }
     }
   }
@@ -345,7 +360,162 @@ class VpsViewModel(application: Application) : AndroidViewModel(application) {
           }
         }
         .onFailure { error ->
-          _urnetworkSetup.update { it.copy(busy = false, error = error.message ?: "Не удалось подтвердить код") }
+          if (error is SocketTimeoutException) {
+            _urnetworkSetup.update {
+              it.copy(
+                step = VpsUrnetworkSetupStep.WORKAROUND_PROMPT,
+                busy = false,
+                error = null,
+                info = getApplication<Application>().getString(R.string.urnetwork_workaround_timeout),
+              )
+            }
+          } else {
+            _urnetworkSetup.update { it.copy(busy = false, error = error.message ?: "Не удалось подтвердить код") }
+          }
+        }
+    }
+  }
+
+  // --- server-side workaround -------------------------------------------------
+  // The direct phone request timed out. The user supplies their own outbound;
+  // the app never stores any of it in code or preferences.
+
+  fun acceptUrnetworkWorkaround() {
+    _urnetworkSetup.update { it.copy(step = VpsUrnetworkSetupStep.WORKAROUND_SETUP, error = null, info = null) }
+  }
+
+  fun declineUrnetworkWorkaround() {
+    _urnetworkSetup.update {
+      it.copy(
+        step = VpsUrnetworkSetupStep.EMAIL,
+        error = getApplication<Application>().getString(R.string.urnetwork_workaround_declined),
+        info = null,
+      )
+    }
+  }
+
+  fun toggleUrnetworkWorkaroundMode(mode: String) {
+    _urnetworkSetup.update { current ->
+      val modes = current.workaround.modes
+      val next = if (mode in modes) modes - mode else modes + mode
+      current.copy(workaround = current.workaround.copy(modes = next), error = null)
+    }
+  }
+
+  fun setUrnetworkWorkaroundProxyHost(value: String) =
+    updateWorkaround { it.copy(proxyHost = value) }
+
+  fun setUrnetworkWorkaroundProxyPort(value: String) =
+    updateWorkaround { it.copy(proxyPort = value) }
+
+  fun setUrnetworkWorkaroundProxyUser(value: String) =
+    updateWorkaround { it.copy(proxyUser = value) }
+
+  fun setUrnetworkWorkaroundProxyPass(value: String) =
+    updateWorkaround { it.copy(proxyPass = value) }
+
+  fun setUrnetworkWorkaroundSubscription(value: String) =
+    updateWorkaround { it.copy(subscription = value) }
+
+  fun setUrnetworkWorkaroundConfig(value: String) =
+    updateWorkaround { it.copy(configJson = value) }
+
+  private fun updateWorkaround(change: (UrnetworkWorkaroundSpec) -> UrnetworkWorkaroundSpec) {
+    _urnetworkSetup.update { it.copy(workaround = change(it.workaround), error = null) }
+  }
+
+  private fun serverError(output: String): String =
+    output.lineSequence()
+      .firstOrNull { it.startsWith("ZDT_ERROR=") }
+      ?.substringAfter('=')?.trim()
+      ?.takeIf { it.isNotBlank() }
+      ?: output.lineSequence().firstOrNull { it.isNotBlank() }
+      ?: getApplication<Application>().getString(R.string.urnetwork_workaround_failed)
+
+  /** Reusable VLESS/JSON normalization from the project's sing-box importer. */
+  private fun normalizedWorkaroundConfig(raw: String): String =
+    runCatching { SingBoxOneLineImporter.import(raw.trim(), 2065).configJson }
+      .getOrDefault("")
+
+  private fun preparedWorkaround(): UrnetworkWorkaroundSpec? {
+    val current = _urnetworkSetup.value
+    val raw = current.workaround
+    val modes = raw.modes
+    val proxyReady = "proxy" in modes && raw.proxyHost.isNotBlank() && raw.proxyPort.isNotBlank()
+    val configJson = if ("vless" in modes && raw.configJson.isNotBlank()) {
+      normalizedWorkaroundConfig(raw.configJson)
+    } else {
+      ""
+    }
+    val configReady = "vless" in modes && configJson.isNotBlank()
+    val subscriptionReady = "subscription" in modes && raw.subscription.isNotBlank()
+    if (!proxyReady && !configReady && !subscriptionReady) return null
+    return raw.copy(configJson = configJson)
+  }
+
+  fun sendUrnetworkCodeViaServer() {
+    val current = _urnetworkSetup.value
+    if (current.busy) return
+    val serverId = current.serverId ?: return
+    val server = server(serverId) ?: return
+    val workaround = preparedWorkaround()
+    if (workaround == null) {
+      _urnetworkSetup.update {
+        it.copy(error = getApplication<Application>().getString(R.string.urnetwork_workaround_need_data))
+      }
+      return
+    }
+    _urnetworkSetup.update { it.copy(busy = true, error = null, info = null) }
+    viewModelScope.launch {
+      val result = runCatching {
+        controller.sendUrnetworkCodeOnServer(server, current.email.trim(), workaround)
+      }
+      result.onSuccess { command ->
+        if (command.successful) {
+          _urnetworkSetup.update {
+            it.copy(
+              step = VpsUrnetworkSetupStep.SERVER_CODE,
+              busy = false,
+              info = getApplication<Application>().getString(R.string.urnetwork_workaround_code_sent),
+            )
+          }
+        } else {
+          _urnetworkSetup.update { it.copy(busy = false, error = serverError(command.output)) }
+        }
+      }.onFailure { error ->
+        _urnetworkSetup.update { it.copy(busy = false, error = error.message) }
+      }
+    }
+  }
+
+  fun verifyUrnetworkCodeViaServer() {
+    val current = _urnetworkSetup.value
+    if (current.busy) return
+    val code = current.code.trim()
+    if (code.isBlank()) {
+      _urnetworkSetup.update {
+        it.copy(error = getApplication<Application>().getString(R.string.urnetwork_setup_code_hint))
+      }
+      return
+    }
+    val serverId = current.serverId ?: return
+    val server = server(serverId) ?: return
+    val workaround = preparedWorkaround() ?: run {
+      _urnetworkSetup.update {
+        it.copy(error = getApplication<Application>().getString(R.string.urnetwork_workaround_need_data))
+      }
+      return
+    }
+    _urnetworkSetup.update { it.copy(busy = true, error = null) }
+    viewModelScope.launch {
+      controller.verifyUrnetworkCodeOnServer(server, current.email.trim(), code, workaround)
+        .onSuccess { jwt ->
+          _urnetworkSetup.update {
+            it.copy(jwt = jwt, step = VpsUrnetworkSetupStep.SETTINGS, busy = false, error = null)
+          }
+        }
+        .onFailure { error ->
+          _urnetworkSetup.update { it.copy(busy = false, error = error.message) }
         }
     }
   }

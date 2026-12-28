@@ -82,11 +82,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
@@ -1052,8 +1048,6 @@ private fun SeasonalAppTitle(
   modifier: Modifier = Modifier,
 ) {
   val christmasActive = rememberChristmasSeasonActive()
-  val lightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
-  val seasonalDim = isHome && christmasActive && lightTheme
   val clickableModifier = if (isHome) {
     Modifier.clickable(
       interactionSource = remember { MutableInteractionSource() },
@@ -1067,51 +1061,30 @@ private fun SeasonalAppTitle(
     modifier = modifier.then(clickableModifier),
     contentAlignment = Alignment.CenterStart,
   ) {
-    Box(
-      modifier = Modifier
-        .wrapContentSize()
-        .drawBehind {
-          if (!seasonalDim) return@drawBehind
-          // One common rounded plate behind the whole mark — the letters and
-          // the hat together — matching the floating top card's shape. The
-          // bounds here wrap the mark itself, not the header row.
-          val pad = 5.dp.toPx()
-          val hatTop = (if (compact) 8.dp else 9.dp).toPx()
-          val hatRight = 8.dp.toPx()
-          val left = -pad
-          val top = -(hatTop + pad)
-          val right = size.width + hatRight + pad
-          val bottom = size.height + pad
-          val rect = Size(right - left, bottom - top)
-          val corner = CornerRadius(24.dp.toPx(), 24.dp.toPx())
-          drawRoundRect(
-            Color.Black.copy(alpha = 0.08f),
-            topLeft = Offset(left, top),
-            size = rect,
-            cornerRadius = corner,
-          )
-          drawRoundRect(
-            Color.Black.copy(alpha = 0.30f),
-            topLeft = Offset(left, top),
-            size = rect,
-            cornerRadius = corner,
-            style = Stroke(1.dp.toPx()),
-          )
-        },
-    ) {
+    Box(modifier = Modifier.wrapContentSize()) {
       val baseStyle = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
       val baseSpacing = if (compact) 1.5.sp else 1.6.sp
-      Text(
-        text = title,
-        letterSpacing = baseSpacing,
-        style = baseStyle,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      // The title swaps per screen; a short cross-fade keeps the seasonal
+      // wordmark (and any other title) from popping in and out.
+      AnimatedContent(
+        targetState = title,
+        transitionSpec = {
+          (fadeIn(tween(160)) togetherWith fadeOut(tween(140)))
+        },
+        label = "seasonalTitleSwap",
+      ) { text ->
+        Text(
+          text = text,
+          letterSpacing = baseSpacing,
+          style = baseStyle,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
       if (isHome && christmasActive) {
-        // The common oval drawn behind the whole mark covers the hat's white
-        // trim on the light theme, so the hat needs no separate disc or ring.
+        // The card's winter tint covers the hat's white trim on the light
+        // theme, so the hat needs no separate disc or ring.
         Box(
           modifier = Modifier
             .align(Alignment.TopEnd)
@@ -2364,6 +2337,26 @@ private fun FloatingTopBarCard(
     )
     val expandRange = (maxWidth - 58.dp).coerceAtLeast(1.dp)
     val expandProgress = ((cardWidth - 58.dp) / expandRange).coerceIn(0f, 1f)
+    // The season lives on the card itself: a soft winter gradient and an
+    // ice-blue rim, fading in with the season. No separate plate behind the
+    // wordmark is needed on this backdrop.
+    val christmasActive = rememberChristmasSeasonActive()
+    val lightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val seasonalTint = christmasActive && lightTheme
+    val snowAlpha by animateFloatAsState(
+      targetValue = if (seasonalTint) 1f else 0f,
+      animationSpec = tween(600),
+      label = "seasonal_card_tint",
+    )
+    val snowBorder by animateColorAsState(
+      targetValue = if (seasonalTint) {
+        Color(0xFF9FC3EC).copy(alpha = 0.55f)
+      } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+      },
+      animationSpec = tween(600),
+      label = "seasonal_card_border",
+    )
     Surface(
       modifier = Modifier
         .width(cardWidth)
@@ -2373,9 +2366,22 @@ private fun FloatingTopBarCard(
       color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
       tonalElevation = 0.dp,
       shadowElevation = 0.dp,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)),
+      border = BorderStroke(1.dp, snowBorder),
     ) {
       Box(Modifier.fillMaxSize()) {
+        Box(
+          Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = snowAlpha }
+            .background(
+              Brush.verticalGradient(
+                listOf(
+                  Color(0xFFBFD7F2).copy(alpha = 0.50f),
+                  Color(0xFFBFD7F2).copy(alpha = 0.10f),
+                ),
+              ),
+            ),
+        )
         Column(
           modifier = Modifier
             .fillMaxSize()

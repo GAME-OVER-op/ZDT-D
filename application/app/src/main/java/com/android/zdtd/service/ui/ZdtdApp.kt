@@ -1061,7 +1061,13 @@ private fun SeasonalAppTitle(
     modifier = modifier.then(clickableModifier),
     contentAlignment = Alignment.CenterStart,
   ) {
-    Box(modifier = Modifier.wrapContentSize()) {
+    Box(
+      // CenterStart keeps the title line vertically centered in the wrap box:
+      // the hat child is taller than the text, and without an alignment the
+      // letters would ride to the top of it.
+      modifier = Modifier.wrapContentSize(),
+      contentAlignment = Alignment.CenterStart,
+    ) {
       val baseStyle = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
       val baseSpacing = if (compact) 1.5.sp else 1.6.sp
       Text(

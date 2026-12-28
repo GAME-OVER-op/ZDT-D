@@ -2828,6 +2828,7 @@ APatch: 10700+</string>
     <string name="urnetwork_technical_title">تنظیمات فنی ارائهدهنده</string>
     <string name="urnetwork_use_exit">استفاده از این نقطه</string>
     <string name="urnetwork_connection_label">اتصال به ارائهدهندگان</string>
+    <string name="urnetwork_providers_connected_title">ارائه‌دهندگان متصل</string>
     <string name="urnetwork_setup_installing">در حال نصب و پیکربندی URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork پیکربندی شد</string>
     <string name="urnetwork_settings_title">تنظیمات URnetwork</string>

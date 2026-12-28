@@ -2827,6 +2827,7 @@ Kalan neden muhtemelen daemon/API tarafındadır. Kesin yazma hatası için daem
     <string name="urnetwork_technical_title">Sağlayıcı teknik ayarları</string>
     <string name="urnetwork_use_exit">Bu çıkışı kullan</string>
     <string name="urnetwork_connection_label">Sağlayıcılara bağlantı</string>
+    <string name="urnetwork_providers_connected_title">Bağlı sağlayıcılar</string>
     <string name="urnetwork_setup_installing">URnetwork kuruluyor ve yapılandırılıyor...</string>
     <string name="urnetwork_setup_done">URnetwork yapılandırıldı</string>
     <string name="urnetwork_settings_title">URnetwork ayarları</string>

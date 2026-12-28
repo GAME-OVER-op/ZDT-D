@@ -2828,6 +2828,7 @@ La cause restante se situe probablement côté daemon/API. Consultez les journau
     <string name="urnetwork_technical_title">Réglages techniques du fournisseur</string>
     <string name="urnetwork_use_exit">Utiliser cette sortie</string>
     <string name="urnetwork_connection_label">Connexion aux fournisseurs</string>
+    <string name="urnetwork_providers_connected_title">Fournisseurs connectés</string>
     <string name="urnetwork_setup_installing">Installation et configuration d’URnetwork...</string>
     <string name="urnetwork_setup_done">URnetwork configuré</string>
     <string name="urnetwork_settings_title">Paramètres URnetwork</string>

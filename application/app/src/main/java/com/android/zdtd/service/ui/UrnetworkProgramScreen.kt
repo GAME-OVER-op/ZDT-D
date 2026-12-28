@@ -4,7 +4,7 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,15 +13,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -32,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -73,7 +73,7 @@ private suspend fun isUrWebPanelPortOpen(port: Int): Boolean = withContext(Dispa
   }.getOrDefault(false)
 }
 
-private enum class UrTab { CONNECT, LOCATIONS, APPS, SETTINGS }
+private enum class UrTab { CONNECT, APPS, SETTINGS }
 
 private data class UrSettings(
   val authorized: Boolean,
@@ -151,13 +151,6 @@ private fun parseUrDns(json: JSONObject): List<String> {
   return out.ifEmpty { listOf("8.8.8.8") }
 }
 
-private data class UrProvider(
-  val id: String,
-  val speed: Int = 0,
-  val tier: Int = 0,
-  val country: String = "",
-)
-
 private class UrSignInForm {
   var email by mutableStateOf("")
   var sentTo by mutableStateOf<String?>(null)
@@ -187,13 +180,7 @@ internal fun UrnetworkSection(
   var savingPorts by remember { mutableStateOf(false) }
   var webPanelChecking by remember { mutableStateOf(false) }
   var locations by remember { mutableStateOf(emptyList<UrLocation>()) }
-  var providers by remember { mutableStateOf(emptyList<UrProvider>()) }
-  var locationsLoading by remember { mutableStateOf(false) }
-  var locationsError by remember { mutableStateOf<String?>(null) }
-  var expandedLocation by rememberSaveable { mutableStateOf<String?>(null) }
-  var providersError by remember { mutableStateOf<String?>(null) }
   var locationSeq by remember { mutableStateOf(0) }
-  var providerSeq by remember { mutableStateOf(0) }
   var failedPolls by remember { mutableStateOf(0) }
   val signIn = remember { UrSignInForm() }
 
@@ -233,49 +220,13 @@ internal fun UrnetworkSection(
     }
   }
 
-  fun loadLocations(search: String?) {
+  fun loadLocations() {
     val seq = ++locationSeq
-    locationsLoading = true
-    locationsError = null
-    val handle: (JSONObject?) -> Unit = { obj ->
-      if (seq == locationSeq) {
-        if (obj?.optBoolean("ok") == true) {
-          locations = parseUrLocations(obj.optJSONArray("locations"))
-        } else {
-          val detail = obj?.optString("error").orEmpty().ifBlank {
-            context.getString(R.string.urnetwork_picker_error, "")
-          }
-          locationsError = detail
-        }
-        locationsLoading = false
-      }
-    }
-    if (search.isNullOrBlank()) {
-      actions.loadJsonData("$URNETWORK_API/locations", handle)
-    } else {
-      actions.postJsonResult(
-        "$URNETWORK_API/locations/search",
-        JSONObject().put("query", search.trim()),
-        handle,
-      )
-    }
-  }
-
-  fun loadProviders(locationId: String) {
-    val seq = ++providerSeq
-    providers = emptyList()
-    providersError = null
-    actions.postJsonResult(
-      "$URNETWORK_API/providers/search",
-      JSONObject().put("location_id", locationId).put("count", 20).put("force_minimum", true),
-    ) { obj ->
-      if (seq != providerSeq) return@postJsonResult
-      if (obj?.optBoolean("ok") == true) {
-        providers = parseUrProviders(obj.optJSONArray("providers"))
-      } else {
-        providersError = obj?.optString("error").orEmpty().ifBlank {
-          context.getString(R.string.urnetwork_picker_error, "")
-        }
+    // Decorative dots on the connect globe read the location list; a failed
+    // load just leaves the fallback dot, so there is no error state here.
+    actions.loadJsonData("$URNETWORK_API/locations") { obj ->
+      if (seq == locationSeq && obj?.optBoolean("ok") == true) {
+        locations = parseUrLocations(obj.optJSONArray("locations"))
       }
     }
   }
@@ -350,13 +301,9 @@ internal fun UrnetworkSection(
   }
 
   LaunchedEffect(tab) {
-    when (tab) {
-      UrTab.CONNECT.ordinal -> {
-        loadAccount()
-        if (locations.isEmpty()) loadLocations(null)
-      }
-      UrTab.LOCATIONS.ordinal -> if (locations.isEmpty()) loadLocations(null)
-      else -> Unit
+    if (tab == UrTab.CONNECT.ordinal) {
+      loadAccount()
+      if (locations.isEmpty()) loadLocations()
     }
   }
 
@@ -369,7 +316,7 @@ internal fun UrnetworkSection(
 
     val webPort = ports?.optInt("t2s_web_port", 1948)?.takeIf { it in 1..65535 }
     AnimatedVisibility(visible = enabled && (settings?.routeMode ?: "t2s") != "tun2socks" && webPort != null) {
-      UrWebPanelCard(port = webPort ?: 1948) {
+      UrWebPanelCard(port = webPort ?: 1948, checking = webPanelChecking) {
         if (webPanelChecking) return@UrWebPanelCard
         val port = webPort ?: 1948
         scope.launch {
@@ -393,7 +340,6 @@ internal fun UrnetworkSection(
     StrategicProfileTabs(
       tabs = listOf(
         UrTab.CONNECT.ordinal to stringResource(R.string.urnetwork_tab_connect),
-        UrTab.LOCATIONS.ordinal to stringResource(R.string.urnetwork_tab_locations),
         UrTab.APPS.ordinal to stringResource(R.string.tab_apps),
         UrTab.SETTINGS.ordinal to stringResource(R.string.settings_title),
       ),
@@ -427,7 +373,6 @@ internal fun UrnetworkSection(
               account = account,
               busy = toggling || savingSettings,
               signIn = signIn,
-              onOpenLocations = { tab = UrTab.LOCATIONS.ordinal },
               locations = locations,
               onSave = ::saveSettings,
               onAuthorized = {
@@ -438,64 +383,6 @@ internal fun UrnetworkSection(
               actions = actions,
               notify = ::notify,
               notifyText = ::notifyText,
-            )
-          }
-        }
-        UrTab.LOCATIONS -> {
-          val current = settings
-          if (current == null) {
-            UrLoadPanel(loadingSettings, ::loadSettings)
-          } else {
-            UrLocationsTab(
-              settings = current,
-              locations = locations,
-              providers = providers,
-              loading = locationsLoading,
-              errorText = locationsError,
-              providersError = providersError,
-              expandedLocation = expandedLocation,
-              busy = savingSettings,
-              onSearch = ::loadLocations,
-              onExpand = { id ->
-                expandedLocation = if (expandedLocation == id) null else id
-                if (expandedLocation == id) loadProviders(id)
-              },
-              onUseLocation = { loc ->
-                val next = when (loc.type.lowercase()) {
-                  "region" -> current.copy(country = "", region = loc.name, city = "", providerId = "")
-                  "city" -> current.copy(
-                    country = loc.countryCode.ifBlank { loc.name },
-                    region = "",
-                    city = loc.name,
-                    providerId = "",
-                  )
-                  else -> current.copy(
-                    country = loc.name.ifBlank { loc.countryCode },
-                    region = "",
-                    city = "",
-                    providerId = "",
-                  )
-                }
-                saveSettings(next) { ok ->
-                  if (ok) {
-                    notify(R.string.saved_apply_after_restart)
-                    tab = UrTab.CONNECT.ordinal
-                  }
-                }
-              },
-              onUseProvider = { provider ->
-                saveSettings(current.copy(providerId = provider.id)) { ok ->
-                  if (ok) {
-                    notify(R.string.saved_apply_after_restart)
-                    tab = UrTab.CONNECT.ordinal
-                  }
-                }
-              },
-              onAuto = {
-                saveSettings(current.copy(country = "", region = "", city = "", providerId = "")) { ok ->
-                  if (ok) tab = UrTab.CONNECT.ordinal
-                }
-              },
             )
           }
         }
@@ -566,24 +453,6 @@ private fun parseUrLocations(array: org.json.JSONArray?): List<UrLocation> {
   }
 }
 
-private fun parseUrProviders(array: org.json.JSONArray?): List<UrProvider> {
-  if (array == null) return emptyList()
-  return (0 until array.length()).mapNotNull { index ->
-    val row = array.optJSONObject(index) ?: return@mapNotNull null
-    val id = row.optString("id").trim().ifBlank { row.optString("client_id").trim() }
-    if (id.isBlank()) {
-      null
-    } else {
-      UrProvider(
-        id = id,
-        speed = row.optInt("speed", 0),
-        tier = row.optInt("tier", 0),
-        country = row.optString("country").trim(),
-      )
-    }
-  }.distinctBy { it.id }
-}
-
 @Composable
 private fun UrLoadPanel(loading: Boolean, onRetry: () -> Unit) {
   SettingsCard(
@@ -602,15 +471,85 @@ private fun UrLoadPanel(loading: Boolean, onRetry: () -> Unit) {
 @Composable
 private fun UrWebPanelCard(
   port: Int,
+  checking: Boolean,
   onClick: () -> Unit,
 ) {
-  SettingsCard(
-    title = stringResource(R.string.app_picker_t2s_panel_title),
-    body = stringResource(R.string.app_picker_t2s_panel_desc) + " · 127.0.0.1:$port",
-    icon = Icons.Filled.Public,
-    trailing = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-    onClick = onClick,
-  )
+  // Same pattern as the Opera Proxy web panel card: accent gradient card with
+  // a round icon, a title/description column and a pill-shaped open button on
+  // the right that spins while the panel port is being checked.
+  val accent = UrBlue
+  val shape = RoundedCornerShape(22.dp)
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .background(
+        brush = Brush.horizontalGradient(
+          listOf(
+            accent.copy(alpha = 0.14f),
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.68f),
+          )
+        ),
+        shape = shape,
+      )
+      .border(BorderStroke(1.dp, accent.copy(alpha = 0.30f)), shape)
+      .clickable(enabled = !checking, onClick = onClick)
+      .padding(horizontal = 14.dp, vertical = 11.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Surface(
+        modifier = Modifier.size(42.dp),
+        shape = CircleShape,
+        color = accent.copy(alpha = 0.16f),
+        contentColor = accent,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+      ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(21.dp))
+        }
+      }
+
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = stringResource(R.string.app_picker_t2s_panel_title),
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = stringResource(R.string.app_picker_t2s_panel_desc) + " · 127.0.0.1:$port",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      Surface(
+        shape = RoundedCornerShape(100.dp),
+        color = accent.copy(alpha = 0.18f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
+      ) {
+        Box(
+          modifier = Modifier
+            .height(38.dp)
+            .widthIn(min = 48.dp)
+            .padding(horizontal = 13.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          if (checking) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+          } else {
+            Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(20.dp))
+          }
+        }
+      }
+    }
+  }
 }
 
 @Composable
@@ -623,7 +562,6 @@ private fun UrConnectTab(
   account: JSONObject?,
   busy: Boolean,
   signIn: UrSignInForm,
-  onOpenLocations: () -> Unit,
   onSave: (UrSettings, Boolean, (Boolean) -> Unit) -> Unit,
   onAuthorized: () -> Unit,
   onSignOut: () -> Unit,
@@ -631,12 +569,9 @@ private fun UrConnectTab(
   notify: (Int) -> Unit,
   notifyText: (String) -> Unit,
 ) {
-  val location = listOf(settings.country, settings.region, settings.city)
-    .filter { it.isNotBlank() }.joinToString(" \u00b7 ")
-  val provider = settings.providerId.takeIf { it.isNotBlank() }?.let {
-    stringResource(R.string.urnetwork_provider_summary, it)
-  }
-  val exit = listOfNotNull(location.takeIf { it.isNotBlank() }, provider).joinToString("\n")
+  // The exit IP the network itself reports. The daemon does not expose one
+  // yet, so this stays null and the UI shows the "—" placeholder.
+  val exitIp = account?.optString("exit_ip").orEmpty().trim().takeIf { it.isNotEmpty() }
 
   Column(
     modifier = Modifier.animateContentSize(),
@@ -648,9 +583,14 @@ private fun UrConnectTab(
       running = running,
       selectedCountry = settings.country.ifBlank { settings.region }.ifBlank { settings.city },
       locations = locations,
+      exitIp = exitIp,
       vpnMode = settings.routeMode == "tun2socks",
       tun = settings.tun,
     )
+
+    if (enabled && settings.authorized && running) {
+      UrProvidersConnectedCard(exitIp)
+    }
 
     if (enabled && settings.authorized && failedPolls >= 5) {
       SettingsCard(
@@ -663,13 +603,6 @@ private fun UrConnectTab(
     if (!settings.authorized) {
       UrSignInCard(signIn, actions, notify, onAuthorized)
     } else {
-      SettingsCard(
-        title = stringResource(R.string.urnetwork_exit_title),
-        body = exit.ifBlank { stringResource(R.string.urnetwork_picker_auto) },
-        icon = Icons.Outlined.Public,
-        trailing = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-        onClick = onOpenLocations,
-      )
       SettingsSwitchCard(
         title = stringResource(R.string.urnetwork_share_enabled_label),
         body = stringResource(R.string.urnetwork_share_hint),
@@ -681,6 +614,17 @@ private fun UrConnectTab(
       UrAccountCard(account, onSignOut = onSignOut)
     }
   }
+}
+
+@Composable
+private fun UrProvidersConnectedCard(exitIp: String?) {
+  SettingsCard(
+    title = stringResource(R.string.urnetwork_providers_connected_title),
+    // The exit IP comes from the network; until the daemon reports one the
+    // card shows the plain "—" placeholder instead of inventing a value.
+    body = exitIp ?: "—",
+    icon = Icons.Outlined.Public,
+  )
 }
 
 private const val UR_GLOBE_SHAPE =
@@ -697,6 +641,7 @@ private fun UrMiniMap(
   running: Boolean,
   selectedCountry: String,
   locations: List<UrLocation>,
+  exitIp: String?,
   vpnMode: Boolean,
   tun: String,
 ) {
@@ -709,23 +654,60 @@ private fun UrMiniMap(
     else -> accent
   }
 
-  // Points are illustrative: their positions come from location names, never
-  // from geographic coordinates. They change together with the selected exit
-  // and the loaded location list, and animate to their new positions.
-  val pointNames = remember(locations, selectedCountry) {
+  // Points are illustrative: their positions come from the stable location
+  // id, never from geographic coordinates or list indexes, so a recomposition
+  // or a reload keeps every dot in its place. The selected exit is highlighted
+  // in place; dots never relocate when the selection changes.
+  val dots = remember(locations, selectedCountry) {
     val selected = locations.firstOrNull { location ->
       selectedCountry.equals(location.name, ignoreCase = true) ||
         selectedCountry.equals(location.countryCode, ignoreCase = true)
     }
-    val rest = locations.filter { it != selected }.take(7)
     buildList {
-      if (selected != null) add(selected.name)
-      rest.forEachIndexed { index, location -> add(location.name + "#" + index) }
-      if (isEmpty()) add("auto")
+      if (selected != null) add(UrGlobeDot(selected.id, selected = true))
+      locations.filter { it.id != selected?.id }.take(7).forEach { location ->
+        add(UrGlobeDot(location.id, selected = false))
+      }
+      if (isEmpty()) add(UrGlobeDot("auto", selected = false))
     }
   }
-  val phaseTarget = ((selectedCountry.hashCode() and 0x7fffffff) % 360) / 360f
-  val phase by animateFloatAsState(targetValue = phaseTarget, animationSpec = tween(700), label = "urGlobePhase")
+  val selectedKey = dots.firstOrNull { it.selected }?.key
+
+  // Per-dot entrance animation state, keyed by the stable dot identity. New
+  // dots fade and scale in with a stagger; dots that left fade out and are
+  // dropped; a dot whose animation was cancelled by an effect restart is
+  // simply animated again by the next run (animateTo replaces in-flight work).
+  val dotAnim = remember { mutableStateMapOf<String, UrGlobeDotAnim>() }
+  LaunchedEffect(dots) {
+    val wanted = dots.map { it.key }.toHashSet()
+    dots.forEachIndexed { index, dot ->
+      val anim = dotAnim.getOrPut(dot.key) { UrGlobeDotAnim() }
+      if (anim.progress.value >= 1f) return@forEachIndexed
+      launch {
+        if (anim.progress.value <= 0.01f) delay(index * 70L)
+        anim.progress.animateTo(1f, tween(420))
+      }
+    }
+    dotAnim.keys.filterNot { it in wanted }.toList().forEach { key ->
+      val anim = dotAnim[key] ?: return@forEach
+      launch {
+        anim.progress.animateTo(0f, tween(240))
+        if (dotAnim[key] === anim) dotAnim.remove(key)
+      }
+    }
+  }
+
+  // Soft highlight when the selected exit changes: the ring grows out of the
+  // selected dot instead of the dots themselves moving.
+  val ringProgress = remember { Animatable(0f) }
+  LaunchedEffect(selectedKey) {
+    if (selectedKey != null) {
+      ringProgress.snapTo(0f)
+      ringProgress.animateTo(1f, tween(380))
+    } else {
+      ringProgress.snapTo(0f)
+    }
+  }
 
   Card(
     modifier = Modifier.fillMaxWidth(),
@@ -762,21 +744,40 @@ private fun UrMiniMap(
             style = Stroke(1f),
           )
 
-          pointNames.forEachIndexed { index, name ->
-            val seed = name.hashCode() and 0x7fffffff
-            val angle = ((seed % 360) / 360f * 2f * PI + phase * 2f * PI).toFloat()
-            val radius = 34f + ((seed / 360) % 44).toFloat()
-            val point = Offset(128f + cos(angle) * radius, 128f + sin(angle) * radius * 0.78f)
-            val selectedPoint = index == 0 && selectedCountry.isNotBlank() && pointNames.size > 1
+          // Dot sizes follow the official provider globe (ProviderGlobe.kt):
+          // a 7-unit dot in its 600-unit space scales to ~3 units here, and
+          // the selected ring keeps its gap/stroke ratio.
+          val dotRadius = 3f
+          dotAnim.forEach { (key, anim) ->
+            val progress = anim.progress.value
+            if (progress <= 0.01f) return@forEach
+            val seed = key.hashCode() and 0x7fffffff
+            val angle = ((seed % 360) / 360f * 2f * PI).toFloat()
+            val orbit = 34f + ((seed / 360) % 44).toFloat()
+            val point = Offset(128f + cos(angle) * orbit, 128f + sin(angle) * orbit * 0.78f)
+            val selectedPoint = dots.firstOrNull { it.key == key }?.selected == true
+            // Entrance is fade + scale from zero: the radius follows the same
+            // progress as the alpha, so a dot grows out of nothing.
+            val radius = dotRadius * progress
             if (enabled && authorized) {
               if (selectedPoint) {
-                drawCircle(statusColor, radius = 11f, center = point, style = Stroke(1.5f))
-                drawCircle(statusColor, radius = 6f, center = point)
+                drawCircle(statusColor.copy(alpha = progress), radius = radius, center = point)
+                drawCircle(
+                  statusColor.copy(alpha = progress),
+                  radius = radius + (5f - dotRadius) * ringProgress.value,
+                  center = point,
+                  style = Stroke(0.65f * progress),
+                )
               } else {
-                drawCircle(statusColor.copy(alpha = 0.75f), radius = 4f, center = point)
+                drawCircle(statusColor.copy(alpha = 0.75f * progress), radius = radius, center = point)
               }
             } else {
-              drawCircle(accent.copy(alpha = 0.65f), radius = 4.5f, center = point, style = Stroke(1.2f))
+              drawCircle(
+                accent.copy(alpha = 0.65f * progress),
+                radius = radius,
+                center = point,
+                style = Stroke(1.2f * progress),
+              )
             }
           }
           drawContext.canvas.restore()
@@ -789,15 +790,12 @@ private fun UrMiniMap(
       ) {
         Surface(modifier = Modifier.size(10.dp), shape = CircleShape, color = statusColor) {}
         Text(
-          text = stringResource(
-            if (enabled && authorized && running) R.string.urnetwork_status_connected
-            else if (enabled && authorized) R.string.urnetwork_status_connecting
-            else R.string.urnetwork_connection_label,
-          ),
+          text = exitIp ?: "—",
           style = MaterialTheme.typography.bodyMedium,
           modifier = Modifier.weight(1f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
-        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = accent)
       }
       if (vpnMode) {
         Text(
@@ -808,6 +806,17 @@ private fun UrMiniMap(
       }
     }
   }
+}
+
+/** One globe dot: a stable identity key and whether it is the selected exit. */
+private data class UrGlobeDot(
+  val key: String,
+  val selected: Boolean,
+)
+
+/** Entrance state of one globe dot, kept across recompositions by dot key. */
+private class UrGlobeDotAnim {
+  val progress = Animatable(0f)
 }
 
 @Composable
@@ -926,176 +935,6 @@ private fun UrSignInCard(
     }
     AnimatedVisibility(visible = form.busy) {
       LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-    }
-  }
-}
-
-@Composable
-private fun UrLocationsTab(
-  settings: UrSettings,
-  locations: List<UrLocation>,
-  providers: List<UrProvider>,
-  loading: Boolean,
-  errorText: String?,
-  providersError: String?,
-  expandedLocation: String?,
-  busy: Boolean,
-  onSearch: (String?) -> Unit,
-  onExpand: (String) -> Unit,
-  onUseLocation: (UrLocation) -> Unit,
-  onUseProvider: (UrProvider) -> Unit,
-  onAuto: () -> Unit,
-) {
-  var query by rememberSaveable { mutableStateOf("") }
-  val selectedId = listOf(settings.country, settings.region, settings.city)
-    .filter { it.isNotBlank() }.joinToString(" · ").lowercase()
-
-  LaunchedEffect(query) {
-    delay(if (query.isBlank()) 0L else 250L)
-    onSearch(query)
-  }
-
-  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    OutlinedTextField(
-      value = query,
-      onValueChange = { query = it },
-      label = { Text(stringResource(R.string.urnetwork_locations_search)) },
-      leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-      singleLine = true,
-      modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedButton(onClick = onAuto, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-      Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-      Spacer(Modifier.size(8.dp))
-      Text(stringResource(R.string.urnetwork_picker_auto))
-    }
-    AnimatedVisibility(visible = loading) {
-      LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-    }
-    errorText?.takeIf { it.isNotBlank() }?.let { error ->
-      SettingsCard(
-        title = stringResource(R.string.load_failed),
-        body = error,
-        icon = Icons.Outlined.CloudOff,
-      ) {
-        FilledTonalButton(onClick = { onSearch(query) }) {
-          Text(stringResource(R.string.common_retry))
-        }
-      }
-    }
-    if (!loading && errorText.isNullOrBlank() && locations.isEmpty()) {
-      EmptyStateCard(
-        title = stringResource(R.string.urnetwork_picker_empty),
-        hint = stringResource(R.string.urnetwork_locations_hint),
-        icon = Icons.Outlined.Public,
-      )
-    }
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(max = 520.dp)
-        .verticalScroll(rememberScrollState()),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      locations.forEach { location ->
-        val isSelected = location.name.lowercase() == selectedId ||
-          settings.providerId.equals(location.id, ignoreCase = true)
-        val expanded = expandedLocation == location.id
-        Card(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !busy) { onExpand(location.id) },
-          shape = RoundedCornerShape(18.dp),
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-          border = BorderStroke(1.dp, if (isSelected) UrBlue.copy(alpha = 0.5f) else Color.Transparent),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Surface(
-              modifier = Modifier.size(36.dp),
-              shape = CircleShape,
-              color = UrBlue.copy(alpha = 0.16f),
-              contentColor = UrBlue,
-            ) {
-              Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(18.dp))
-              }
-            }
-            Column(Modifier.weight(1f)) {
-              Text(
-                location.name,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              val subtitle = listOfNotNull(
-                location.countryCode.takeIf { it.isNotBlank() },
-                if (location.providerCount > 0) stringResource(R.string.urnetwork_provider_count, location.providerCount) else null,
-              ).joinToString(" · ")
-              if (subtitle.isNotBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              }
-            }
-            if (isSelected) Icon(Icons.Filled.Check, contentDescription = null, tint = UrBlue)
-          }
-          AnimatedVisibility(visible = expanded) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                stringResource(R.string.urnetwork_picker_provider_section),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              providersError?.takeIf { it.isNotBlank() }?.let { error ->
-                Text(
-                  error,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.error,
-                )
-              }
-              providers.forEachIndexed { index, provider ->
-                val providerSelected = settings.providerId.equals(provider.id, ignoreCase = true)
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !busy) { onUseProvider(provider) }
-                    .padding(8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  Text(
-                    stringResource(R.string.urnetwork_provider_item, index + 1),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Text(provider.id.take(8), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                  if (providerSelected) Icon(Icons.Filled.Check, contentDescription = null, tint = UrBlue)
-                }
-              }
-              if (providers.isEmpty() && providersError.isNullOrBlank()) {
-                Text(
-                  stringResource(R.string.urnetwork_providers_empty),
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              FilledTonalButton(
-                onClick = { onUseLocation(location) },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
-              ) { Text(stringResource(R.string.urnetwork_use_exit)) }
-            }
-          }
-        }
-      }
     }
   }
 }

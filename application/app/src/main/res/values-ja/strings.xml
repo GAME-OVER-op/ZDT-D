@@ -2827,6 +2827,7 @@ ZDT-D を正しくインストールするには、metamodule が正常に動作
     <string name="urnetwork_technical_title">プロバイダー技術設定</string>
     <string name="urnetwork_use_exit">この出口を使用</string>
     <string name="urnetwork_connection_label">プロバイダーへの接続</string>
+    <string name="urnetwork_providers_connected_title">接続済みのプロバイダ</string>
     <string name="urnetwork_setup_installing">URnetwork をインストールして設定しています...</string>
     <string name="urnetwork_setup_done">URnetwork の設定が完了しました</string>
     <string name="urnetwork_settings_title">URnetwork の設定</string>

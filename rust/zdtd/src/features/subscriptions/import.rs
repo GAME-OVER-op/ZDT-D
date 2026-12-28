@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value as JsonValue};
 use sha2::{Digest, Sha256};
-use std::{collections::{BTreeMap}, fs};
+use std::{collections::{BTreeMap, BTreeSet}, fs};
 
 use super::model::*;
 use super::storage::*;
@@ -468,16 +468,33 @@ pub fn import_nodes_bulk(subscription_id: &str, request: BulkImportNodesRequest)
     })
 }
 
-pub(super) fn sync_imported_nodes(subscription_id: &str, nodes: &[SubscriptionNode]) {
+/// Re-render the local config of every linked node after a refresh.
+///
+/// When the provider renamed a server, the name-derived node id changes and
+/// the stored link would normally be orphaned. Such links are remapped to the
+/// single new node with the same endpoint (protocol + server + port) taken
+/// from the previous node list, so the linked config keeps updating instead of
+/// being reported as missing. The enabled/disabled state of the target server
+/// is never touched and no service is restarted: rewritten configs apply at
+/// the next service load.
+pub(super) fn sync_imported_nodes(subscription_id: &str, nodes: &[SubscriptionNode], previous_nodes: &[SubscriptionNode]) {
     let Ok(_guard) = links_lock().lock() else { return; };
     let Ok(mut links) = read_links() else { return; };
     let by_id: BTreeMap<&str, &SubscriptionNode> = nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+    let previous_by_id: BTreeMap<&str, &SubscriptionNode> =
+        previous_nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+    // Node ids that are still referenced by another live link of this
+    // subscription, per (target, profile). Remap candidates must not be
+    // claimed by two links.
+    let mut live_linked: BTreeSet<(String, String, String)> = links.links.values()
+        .filter(|link| link.subscription_id == subscription_id && by_id.contains_key(link.node_id.as_str()))
+        .map(|link| (link.target.clone(), link.profile.clone(), link.node_id.clone()))
+        .collect();
+
     let mut changed = false;
+    // First pass: links whose node still exists simply refresh their config.
     for link in links.links.values_mut().filter(|link| link.subscription_id == subscription_id) {
-        let Some(node) = by_id.get(link.node_id.as_str()).copied() else {
-            if !link.missing { link.missing = true; changed = true; }
-            continue;
-        };
+        let Some(node) = by_id.get(link.node_id.as_str()).copied() else { continue; };
         match write_link_config(link, node) {
             Ok(()) => {
                 link.missing = false;
@@ -486,6 +503,35 @@ pub(super) fn sync_imported_nodes(subscription_id: &str, nodes: &[SubscriptionNo
             }
             Err(error) => log::warn!("subscription link sync failed link={}: {error:#}", link.id),
         }
+    }
+    // Second pass: try to keep orphaned links alive by endpoint identity.
+    for link in links.links.values_mut().filter(|link| link.subscription_id == subscription_id) {
+        if by_id.contains_key(link.node_id.as_str()) { continue; }
+        let previous = previous_by_id.get(link.node_id.as_str());
+        let matches: Vec<&SubscriptionNode> = previous.map(|previous| {
+            nodes.iter().filter(|candidate| {
+                candidate.id != link.node_id
+                    && candidate.protocol.eq_ignore_ascii_case(&previous.protocol)
+                    && candidate.server == previous.server
+                    && candidate.port == previous.port
+                    && !live_linked.contains(&(link.target.clone(), link.profile.clone(), candidate.id.clone()))
+            }).collect()
+        }).unwrap_or_default();
+        if matches.len() != 1 {
+            if !link.missing { link.missing = true; changed = true; }
+            continue;
+        }
+        let candidate = matches[0];
+        if write_link_config(link, candidate).is_ok() {
+            link.node_id = candidate.id.clone();
+            live_linked.insert((link.target.clone(), link.profile.clone(), candidate.id.clone()));
+            link.missing = false;
+            link.last_synced_at = now_unix();
+            changed = true;
+            continue;
+        }
+        log::warn!("subscription link remap failed link={}", link.id);
+        if !link.missing { link.missing = true; changed = true; }
     }
     if changed { let _ = write_links(&links); }
 }

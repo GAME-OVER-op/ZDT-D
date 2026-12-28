@@ -183,10 +183,14 @@ pub fn refresh(id: &str) -> Result<SubscriptionStatus> {
             // Keep links created by older builds valid when only presentation
             // normalization changes (for example percent-decoded node names).
             preserve_existing_node_ids(id, &mut nodes);
+            // The previous node list lets links survive provider content
+            // changes: a renamed server keeps its link when the endpoint
+            // (protocol + server + port) is unchanged.
+            let previous_nodes = read_nodes(id);
             write_nodes(id, &nodes)?;
             write_status(id, &status)?;
             sync_provider_to_profiles(id);
-            sync_imported_nodes(id, &nodes);
+            sync_imported_nodes(id, &nodes, &previous_nodes);
             Ok(status)
         }
         Err(e) => {

@@ -1063,34 +1063,37 @@ private fun SeasonalAppTitle(
   }
 
   Box(
-    modifier = modifier
-      .then(clickableModifier)
-      .drawBehind {
-        if (!seasonalDim) return@drawBehind
-        // One common oval behind the whole mark — the letters and the hat
-        // together — instead of a separate disc over the hat only.
-        val pad = 5.dp.toPx()
-        val hatTop = (if (compact) 8.dp else 9.dp).toPx()
-        val hatRight = 8.dp.toPx()
-        val left = -pad
-        val top = -(hatTop + pad)
-        val right = size.width + hatRight + pad
-        val bottom = size.height + pad
-        drawOval(
-          Color.Black.copy(alpha = 0.08f),
-          topLeft = Offset(left, top),
-          size = Size(right - left, bottom - top),
-        )
-        drawOval(
-          Color.Black.copy(alpha = 0.30f),
-          topLeft = Offset(left, top),
-          size = Size(right - left, bottom - top),
-          style = Stroke(1.dp.toPx()),
-        )
-      },
+    modifier = modifier.then(clickableModifier),
     contentAlignment = Alignment.CenterStart,
   ) {
-    Box(modifier = Modifier.wrapContentSize()) {
+    Box(
+      modifier = Modifier
+        .wrapContentSize()
+        .drawBehind {
+          if (!seasonalDim) return@drawBehind
+          // One common oval behind the whole mark — the letters and the hat
+          // together — instead of a separate disc over the hat only. The
+          // bounds here wrap the mark itself, not the header row.
+          val pad = 5.dp.toPx()
+          val hatTop = (if (compact) 8.dp else 9.dp).toPx()
+          val hatRight = 8.dp.toPx()
+          val left = -pad
+          val top = -(hatTop + pad)
+          val right = size.width + hatRight + pad
+          val bottom = size.height + pad
+          drawOval(
+            Color.Black.copy(alpha = 0.08f),
+            topLeft = Offset(left, top),
+            size = Size(right - left, bottom - top),
+          )
+          drawOval(
+            Color.Black.copy(alpha = 0.30f),
+            topLeft = Offset(left, top),
+            size = Size(right - left, bottom - top),
+            style = Stroke(1.dp.toPx()),
+          )
+        },
+    ) {
       val baseStyle = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
       val baseSpacing = if (compact) 1.5.sp else 1.6.sp
       Text(

@@ -1,7 +1,7 @@
 diff --git a/miner/provider_lifecycle.go b/miner/provider_lifecycle.go
 --- a/miner/provider_lifecycle.go
 +++ b/miner/provider_lifecycle.go
-@@ -97,7 +97,7 @@ func newProviderStatusServer(port int, output *providerDiagnostics, cancel context.CancelFunc, progress *providerProgressOwner) (*providerStatusServer, error) {
+@@ -127,7 +127,7 @@ func newProviderStatusServer(port int, output *providerDiagnostics, cancel conte
  	if port <= 0 {
  		return nil, nil
  	}

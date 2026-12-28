@@ -5301,19 +5301,19 @@ jobs:
 
           # proxy/go.mod expects sibling checkouts. Keep their revisions in sync
           # (in particular, connect uses the carrier pacing API in this gVisor fork).
-          checkout_source proxy urnetwork/proxy fbed1c7a3c4f23effd349f353019e26654d30c69
-          checkout_source connect urnetwork/connect d8f5e84256d9bf392df780ae12d74a4d7c38a654
+          checkout_source proxy urnetwork/proxy 4ce10f487855f7ab3eca07b67b9aee575426e51e
+          checkout_source connect urnetwork/connect 187ec9136b56879552aa35e6ea8e79bb6aa0fa0f
           checkout_source userwireguard urnetwork/userwireguard 342f0aa665469b97e4e3373ff80b167920c015ce
-          checkout_source gvisor urnetwork/gvisor d53a537cf6f4e80b973421df2c54d3574afbcdce
-          checkout_source quic-go urnetwork/quic-go dea870c3e5e6f20e98f0ff2ba38c06d877d1e521
-          checkout_source glog urnetwork/glog e4773a4579a56a710f4a90b68580d2e82263b114
+          checkout_source gvisor urnetwork/gvisor 3fa0507dfd4b230df9b161fd52f23765f469c255
+          checkout_source quic-go urnetwork/quic-go 1b15d05629cdff535ad7dad2a8c0a4fc5414a847
+          checkout_source glog urnetwork/glog 6c0b43c96301719f5de7ab5b954b9c27935788c7
           checkout_source anet wlynxg/anet 839bc3a920f1b87dd3ce1386e425aa5ef2e69d24 # v0.0.5
-          checkout_source sn urfoundation/sn 4a9a2f897b170618ff7e921c3610f29127824b46
-          checkout_source sdk urnetwork/sdk f356f8503f4903cdaec0f702a0b7783dbf852073
+          checkout_source sn urfoundation/sn 5cf31f12feebddbbdaacb4ceac0022a253bb28a3
+          checkout_source sdk urnetwork/sdk 320f62edfb967f70a8d5221415492ffed7c09bb6
           # The provider build does not need the server's simulation data.
-          checkout_source server urnetwork/server d2d7231872f721773b1f19db2d0018edbe627bba connect/sim-latency
-          checkout_source warp urnetwork/warp d526a68fe37200a954891b9db81fabdea83dc0ed
-          checkout_source goidenticons urnetwork/goidenticons 31288024c2457a39d37cad58d3749fd8f6df1aa6
+          checkout_source server urnetwork/server 7bdb24675cf03ee646062783c8cd9bbfbaa87fe3 connect/sim-latency
+          checkout_source warp urnetwork/warp 54bc3eb67ad316cee3827ff70cb943a4147665b7
+          checkout_source goidenticons urnetwork/goidenticons 5cba223fd3e379cbce0174bae42a1c1bd24c0c5c
 
           # Use anet's existing caches as local variables instead of linking private Go symbols.
           git -C "$SRC/anet" apply "$ANET_PATCH"

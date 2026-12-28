@@ -2137,7 +2137,8 @@ private fun OperaProxySection(
       onSelected = { tab = it },
     )
 
-    when (tab) {
+    TabAnimatedContent(tab = tab) { current ->
+    when (current) {
       0 -> {
         OperaSectionIntroCard(
           title = stringResource(R.string.tab_apps),
@@ -2189,6 +2190,7 @@ private fun OperaProxySection(
       4 -> {
         OperaArgsSection(actions = actions, snackHost = snackHost)
       }
+    }
     }
   }
 }

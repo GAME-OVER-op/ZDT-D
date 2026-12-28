@@ -1,5 +1,12 @@
 package com.android.zdtd.service.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -256,4 +263,28 @@ internal fun SettingsSwitchCard(
       Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     },
   )
+}
+
+/**
+ * The shared motion for tool-screen tab switches: a short directional slide
+ * with a soft cross-fade, the same language as the root tabs and the app
+ * routes, so every section change in the app feels the same.
+ */
+@Composable
+internal fun TabAnimatedContent(
+  tab: Int,
+  content: @Composable (Int) -> Unit,
+) {
+  AnimatedContent(
+    targetState = tab,
+    transitionSpec = {
+      val direction = if (targetState > initialState) 1 else -1
+      val enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { it * direction / 8 }
+      val exit = fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { -it * direction / 8 }
+      (enter togetherWith exit)
+    },
+    label = "toolTabTransition",
+  ) { current ->
+    content(current)
+  }
 }

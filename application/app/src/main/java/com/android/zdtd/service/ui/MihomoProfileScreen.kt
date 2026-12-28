@@ -2637,7 +2637,8 @@ fun MihomoProfileScreen(
     }
 
     // Keep YAML editors unavailable until a fresh config read succeeds.
-    if (yamlWriter != null || selectedTab == 0 || selectedTab == 8 || selectedTab == 9) when (selectedTab) {
+    if (yamlWriter != null || selectedTab == 0 || selectedTab == 8 || selectedTab == 9) TabAnimatedContent(tab = selectedTab) { current ->
+    when (current) {
       0 -> MihomoGeneralTab(
         profile = profile,
         tunText = tunText,
@@ -2755,6 +2756,7 @@ fun MihomoProfileScreen(
         yamlText = yamlText,
         onSaveYaml = { edit -> saveYamlEdit(edit, notify = false) },
       )
+    }
     }
 
     Spacer(Modifier.height(effectiveBottomContentPadding))

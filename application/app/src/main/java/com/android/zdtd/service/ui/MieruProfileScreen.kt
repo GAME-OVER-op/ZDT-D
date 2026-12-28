@@ -342,7 +342,8 @@ fun MieruProfileScreen(
       onSelect = { tab = it },
     )
 
-    when (tab) {
+    TabAnimatedContent(tab = tab) { current ->
+    when (current) {
       0 -> AppListPickerCard(
         title = stringResource(R.string.apps_common_title),
         desc = stringResource(R.string.apps_common_desc),
@@ -396,6 +397,7 @@ fun MieruProfileScreen(
         dirty = configDirty,
         onSave = { saveMieruConfig() },
       )
+    }
     }
 
     Spacer(Modifier.height(effectiveBottomContentPadding))

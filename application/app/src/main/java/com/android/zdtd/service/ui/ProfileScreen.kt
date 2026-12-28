@@ -79,7 +79,8 @@ fun ProfileScreen(
       onSelect = { tab = it },
     )
 
-    when (tab) {
+    TabAnimatedContent(tab = tab) { current ->
+    when (current) {
       0 -> {
         if (programId == "nfqws" || programId == "nfqws2" || programId == "dpitunnel") {
           NfqwsAppListsSection(pfx = pfx, actions = actions, snackHost = snackHost, programs = programs)
@@ -124,6 +125,7 @@ fun ProfileScreen(
           )
         }
       }
+    }
     }
 
     Spacer(Modifier.height(effectiveBottomContentPadding))

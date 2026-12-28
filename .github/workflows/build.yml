@@ -5274,9 +5274,21 @@ jobs:
 
       - name: Build URnetwork binaries for Android arm64
         env:
+          # sn main pins go 1.27.5 in its go.mod; GOTOOLCHAIN=local builds with
+          # exactly the toolchain set up for this job.
           GOTOOLCHAIN: local
         run: |
           set -euo pipefail
+          # The sn module requires go >= 1.27.5 while the global GO_VERSION is
+          # older: fetch exactly that toolchain once and put it first in PATH.
+          if ! "$HOME/go-toolchain-1.27.5/go/bin/go" version 2>/dev/null | grep -q go1.27.5; then
+            rm -rf "$HOME/go-toolchain-1.27.5"
+            mkdir -p "$HOME/go-toolchain-1.27.5"
+            curl -sSfL -o /tmp/go1.27.5.tgz https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+            tar -xzf /tmp/go1.27.5.tgz -C "$HOME/go-toolchain-1.27.5"
+          fi
+          export PATH="$HOME/go-toolchain-1.27.5/go/bin:$PATH"
+          go version
           WORK="$PWD/out/build/urnetwork-arm64"
           SRC="$WORK/src"
           ARTIFACT_DIR="$PWD/out/artifacts/urnetwork/arm64"

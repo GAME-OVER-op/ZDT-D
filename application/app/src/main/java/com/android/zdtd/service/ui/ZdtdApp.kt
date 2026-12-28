@@ -84,8 +84,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1068,23 +1066,13 @@ private fun SeasonalAppTitle(
       val baseSpacing = if (compact) 1.5.sp else 1.6.sp
       val lightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
       if (isHome && christmasActive && lightTheme) {
-        // The New Year wordmark reads poorly on the white top card. Outline
-        // the whole mark — the letters and the hat together — with a dark
-        // stroke behind the regular fill, as only the hat used to be treated.
-        val outlineWidth = with(LocalDensity.current) { 1.2.dp.toPx() }
-        Text(
-          text = title,
-          letterSpacing = baseSpacing,
-          style = baseStyle.copy(
-            drawStyle = Stroke(
-              width = outlineWidth,
-              join = StrokeJoin.Round,
-            ),
-          ),
-          color = Color.Black.copy(alpha = 0.60f),
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+        // The New Year wordmark reads poorly on the white top card. Dim the
+        // whole mark the way only the hat disc used to be dimmed: one soft
+        // plate behind the letters and the hat together.
+        Box(
+          Modifier
+            .matchParentSize()
+            .background(Color.Black.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
         )
       }
       Text(

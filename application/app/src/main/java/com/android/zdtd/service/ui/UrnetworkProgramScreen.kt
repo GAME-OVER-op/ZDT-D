@@ -19,8 +19,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -136,6 +139,31 @@ private data class UrLocation(
   val type: String,
 )
 
+private data class UrProvider(
+  val id: String,
+  val speed: Int = 0,
+  val tier: Int = 0,
+  val country: String = "",
+)
+
+private fun parseUrProviders(array: org.json.JSONArray?): List<UrProvider> {
+  if (array == null) return emptyList()
+  return (0 until array.length()).mapNotNull { index ->
+    val row = array.optJSONObject(index) ?: return@mapNotNull null
+    val id = row.optString("id").trim().ifBlank { row.optString("client_id").trim() }
+    if (id.isBlank()) {
+      null
+    } else {
+      UrProvider(
+        id = id,
+        speed = row.optInt("speed", 0),
+        tier = row.optInt("tier", 0),
+        country = row.optString("country").trim(),
+      )
+    }
+  }.distinctBy { it.id }
+}
+
 private fun parseUrDns(json: JSONObject): List<String> {
   val out = mutableListOf<String>()
   json.optJSONArray("dns")?.let { array ->
@@ -181,6 +209,13 @@ internal fun UrnetworkSection(
   var webPanelChecking by remember { mutableStateOf(false) }
   var locations by remember { mutableStateOf(emptyList<UrLocation>()) }
   var locationSeq by remember { mutableStateOf(0) }
+  var locationsLoading by remember { mutableStateOf(false) }
+  var locationsError by remember { mutableStateOf<String?>(null) }
+  var providers by remember { mutableStateOf(emptyList<UrProvider>()) }
+  var providersError by remember { mutableStateOf<String?>(null) }
+  var providerSeq by remember { mutableStateOf(0) }
+  var expandedLocation by rememberSaveable { mutableStateOf<String?>(null) }
+  var exitPickerShown by rememberSaveable { mutableStateOf(false) }
   var failedPolls by remember { mutableStateOf(0) }
   val signIn = remember { UrSignInForm() }
 
@@ -220,13 +255,50 @@ internal fun UrnetworkSection(
     }
   }
 
-  fun loadLocations() {
+  fun loadLocations(search: String? = null) {
     val seq = ++locationSeq
-    // Decorative dots on the connect globe read the location list; a failed
-    // load just leaves the fallback dot, so there is no error state here.
-    actions.loadJsonData("$URNETWORK_API/locations") { obj ->
-      if (seq == locationSeq && obj?.optBoolean("ok") == true) {
-        locations = parseUrLocations(obj.optJSONArray("locations"))
+    locationsLoading = true
+    locationsError = null
+    // Decorative dots on the connect globe read the location list; the exit
+    // picker reads the same list with its own error/retry state.
+    val handle = { obj: JSONObject? ->
+      if (seq == locationSeq) {
+        if (obj?.optBoolean("ok") == true) {
+          locations = parseUrLocations(obj.optJSONArray("locations"))
+        } else {
+          locationsError = obj?.optString("error").orEmpty().ifBlank {
+            context.getString(R.string.urnetwork_picker_error, "")
+          }
+        }
+        locationsLoading = false
+      }
+    }
+    if (search.isNullOrBlank()) {
+      actions.loadJsonData("$URNETWORK_API/locations", handle)
+    } else {
+      actions.postJsonResult(
+        "$URNETWORK_API/locations/search",
+        JSONObject().put("query", search.trim()),
+        handle,
+      )
+    }
+  }
+
+  fun loadProviders(locationId: String) {
+    val seq = ++providerSeq
+    providers = emptyList()
+    providersError = null
+    actions.postJsonResult(
+      "$URNETWORK_API/providers/search",
+      JSONObject().put("location_id", locationId).put("count", 20).put("force_minimum", true),
+    ) { obj ->
+      if (seq != providerSeq) return@postJsonResult
+      if (obj?.optBoolean("ok") == true) {
+        providers = parseUrProviders(obj.optJSONArray("providers"))
+      } else {
+        providersError = obj?.optString("error").orEmpty().ifBlank {
+          context.getString(R.string.urnetwork_picker_error, "")
+        }
       }
     }
   }
@@ -375,6 +447,7 @@ internal fun UrnetworkSection(
               signIn = signIn,
               locations = locations,
               onSave = ::saveSettings,
+              onOpenExitPicker = { exitPickerShown = true },
               onAuthorized = {
                 settings = settings?.copy(authorized = true)
                 loadAccount()
@@ -433,6 +506,63 @@ internal fun UrnetworkSection(
           }
         }
       }
+    }
+
+    val currentSettings = settings
+    if (exitPickerShown && currentSettings != null) {
+      UrExitPickerSheet(
+        settings = currentSettings,
+        locations = locations,
+        providers = providers,
+        loading = locationsLoading,
+        errorText = locationsError,
+        providersError = providersError,
+        expandedLocation = expandedLocation,
+        busy = toggling || savingSettings,
+        onSearch = ::loadLocations,
+        onDismiss = { exitPickerShown = false },
+        onExpand = { id ->
+          expandedLocation = if (expandedLocation == id) null else id
+          if (expandedLocation == id) loadProviders(id)
+        },
+        onUseLocation = { loc ->
+          val current = settings
+          if (current != null) {
+            val next = when (loc.type.lowercase()) {
+              "region" -> current.copy(country = "", region = loc.name, city = "", providerId = "")
+              "city" -> current.copy(
+                country = loc.countryCode.ifBlank { loc.name },
+                region = "",
+                city = loc.name,
+                providerId = "",
+              )
+              else -> current.copy(
+                country = loc.name.ifBlank { loc.countryCode },
+                region = "",
+                city = "",
+                providerId = "",
+              )
+            }
+            saveSettings(next) { ok ->
+              if (ok) exitPickerShown = false
+            }
+          }
+        },
+        onUseProvider = { provider ->
+          settings?.let { current ->
+            saveSettings(current.copy(providerId = provider.id)) { ok ->
+              if (ok) exitPickerShown = false
+            }
+          }
+        },
+        onAuto = {
+          settings?.let { current ->
+            saveSettings(current.copy(country = "", region = "", city = "", providerId = "")) { ok ->
+              if (ok) exitPickerShown = false
+            }
+          }
+        },
+      )
     }
   }
 }
@@ -563,15 +693,20 @@ private fun UrConnectTab(
   busy: Boolean,
   signIn: UrSignInForm,
   onSave: (UrSettings, Boolean, (Boolean) -> Unit) -> Unit,
+  onOpenExitPicker: () -> Unit,
   onAuthorized: () -> Unit,
   onSignOut: () -> Unit,
   actions: ZdtdActions,
   notify: (Int) -> Unit,
   notifyText: (String) -> Unit,
 ) {
-  // The exit IP the network itself reports. The daemon does not expose one
-  // yet, so this stays null and the UI shows the "—" placeholder.
   val exitIp = account?.optString("exit_ip").orEmpty().trim().takeIf { it.isNotEmpty() }
+  val location = listOf(settings.country, settings.region, settings.city)
+    .filter { it.isNotBlank() }.joinToString(" \u00b7 ")
+  val provider = settings.providerId.takeIf { it.isNotBlank() }?.let {
+    stringResource(R.string.urnetwork_provider_summary, it)
+  }
+  val exit = listOfNotNull(location.takeIf { it.isNotBlank() }, provider).joinToString("\n")
 
   Column(
     modifier = Modifier.animateContentSize(),
@@ -603,6 +738,13 @@ private fun UrConnectTab(
     if (!settings.authorized) {
       UrSignInCard(signIn, actions, notify, onAuthorized)
     } else {
+      SettingsCard(
+        title = stringResource(R.string.urnetwork_exit_title),
+        body = exit.ifBlank { stringResource(R.string.urnetwork_picker_auto) },
+        icon = Icons.Outlined.Public,
+        trailing = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+        onClick = onOpenExitPicker,
+      )
       SettingsSwitchCard(
         title = stringResource(R.string.urnetwork_share_enabled_label),
         body = stringResource(R.string.urnetwork_share_hint),
@@ -625,6 +767,221 @@ private fun UrProvidersConnectedCard(exitIp: String?) {
     body = exitIp ?: "—",
     icon = Icons.Outlined.Public,
   )
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun UrExitPickerSheet(
+  settings: UrSettings,
+  locations: List<UrLocation>,
+  providers: List<UrProvider>,
+  loading: Boolean,
+  errorText: String?,
+  providersError: String?,
+  expandedLocation: String?,
+  busy: Boolean,
+  onSearch: (String?) -> Unit,
+  onDismiss: () -> Unit,
+  onExpand: (String) -> Unit,
+  onUseLocation: (UrLocation) -> Unit,
+  onUseProvider: (UrProvider) -> Unit,
+  onAuto: () -> Unit,
+) {
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
+      Text(
+        stringResource(R.string.urnetwork_exit_title),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+      )
+      Spacer(Modifier.height(10.dp))
+      UrExitPickerBody(
+        settings = settings,
+        locations = locations,
+        providers = providers,
+        loading = loading,
+        errorText = errorText,
+        providersError = providersError,
+        expandedLocation = expandedLocation,
+        busy = busy,
+        onSearch = onSearch,
+        onExpand = onExpand,
+        onUseLocation = onUseLocation,
+        onUseProvider = onUseProvider,
+        onAuto = onAuto,
+      )
+    }
+  }
+}
+
+@Composable
+private fun UrExitPickerBody(
+  settings: UrSettings,
+  locations: List<UrLocation>,
+  providers: List<UrProvider>,
+  loading: Boolean,
+  errorText: String?,
+  providersError: String?,
+  expandedLocation: String?,
+  busy: Boolean,
+  onSearch: (String?) -> Unit,
+  onExpand: (String) -> Unit,
+  onUseLocation: (UrLocation) -> Unit,
+  onUseProvider: (UrProvider) -> Unit,
+  onAuto: () -> Unit,
+) {
+  var query by rememberSaveable { mutableStateOf("") }
+  val selectedId = listOf(settings.country, settings.region, settings.city)
+    .filter { it.isNotBlank() }.joinToString(" · ").lowercase()
+
+  LaunchedEffect(query) {
+    delay(if (query.isBlank()) 0L else 250L)
+    onSearch(query)
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    OutlinedTextField(
+      value = query,
+      onValueChange = { query = it },
+      label = { Text(stringResource(R.string.urnetwork_locations_search)) },
+      leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+      singleLine = true,
+      modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedButton(onClick = onAuto, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+      Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+      Spacer(Modifier.size(8.dp))
+      Text(stringResource(R.string.urnetwork_picker_auto))
+    }
+    AnimatedVisibility(visible = loading) {
+      LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+    errorText?.takeIf { it.isNotBlank() }?.let { error ->
+      SettingsCard(
+        title = stringResource(R.string.load_failed),
+        body = error,
+        icon = Icons.Outlined.CloudOff,
+      ) {
+        FilledTonalButton(onClick = { onSearch(query) }) {
+          Text(stringResource(R.string.common_retry))
+        }
+      }
+    }
+    if (!loading && errorText.isNullOrBlank() && locations.isEmpty()) {
+      EmptyStateCard(
+        title = stringResource(R.string.urnetwork_picker_empty),
+        hint = stringResource(R.string.urnetwork_locations_hint),
+        icon = Icons.Outlined.Public,
+      )
+    }
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(max = 520.dp)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      locations.forEach { location ->
+        val isSelected = location.name.lowercase() == selectedId ||
+          settings.providerId.equals(location.id, ignoreCase = true)
+        val expanded = expandedLocation == location.id
+        Card(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !busy) { onExpand(location.id) },
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+          border = BorderStroke(1.dp, if (isSelected) UrBlue.copy(alpha = 0.5f) else Color.Transparent),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Surface(
+              modifier = Modifier.size(36.dp),
+              shape = CircleShape,
+              color = UrBlue.copy(alpha = 0.16f),
+              contentColor = UrBlue,
+            ) {
+              Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+              }
+            }
+            Column(Modifier.weight(1f)) {
+              Text(
+                location.name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              val subtitle = listOfNotNull(
+                location.countryCode.takeIf { it.isNotBlank() },
+                if (location.providerCount > 0) stringResource(R.string.urnetwork_provider_count, location.providerCount) else null,
+              ).joinToString(" · ")
+              if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            }
+            if (isSelected) Icon(Icons.Filled.Check, contentDescription = null, tint = UrBlue)
+          }
+          AnimatedVisibility(visible = expanded) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                stringResource(R.string.urnetwork_picker_provider_section),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              providersError?.takeIf { it.isNotBlank() }?.let { error ->
+                Text(
+                  error,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                )
+              }
+              providers.forEachIndexed { index, provider ->
+                val providerSelected = settings.providerId.equals(provider.id, ignoreCase = true)
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !busy) { onUseProvider(provider) }
+                    .padding(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    stringResource(R.string.urnetwork_provider_item, index + 1),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(provider.id.take(8), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  if (providerSelected) Icon(Icons.Filled.Check, contentDescription = null, tint = UrBlue)
+                }
+              }
+              if (providers.isEmpty() && providersError.isNullOrBlank()) {
+                Text(
+                  stringResource(R.string.urnetwork_providers_empty),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              FilledTonalButton(
+                onClick = { onUseLocation(location) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+              ) { Text(stringResource(R.string.urnetwork_use_exit)) }
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 private const val UR_GLOBE_SHAPE =
@@ -790,9 +1147,19 @@ private fun UrMiniMap(
       ) {
         Surface(modifier = Modifier.size(10.dp), shape = CircleShape, color = statusColor) {}
         Text(
-          text = exitIp ?: "—",
+          text = stringResource(
+            if (enabled && authorized && running) R.string.urnetwork_status_connected
+            else if (enabled && authorized) R.string.urnetwork_status_connecting
+            else R.string.urnetwork_connection_label,
+          ),
           style = MaterialTheme.typography.bodyMedium,
           modifier = Modifier.weight(1f),
+        )
+        // The exit IP sits where the old "on the other side" link was.
+        Text(
+          text = exitIp ?: "—",
+          style = MaterialTheme.typography.bodyMedium,
+          color = if (exitIp.isNullOrBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )

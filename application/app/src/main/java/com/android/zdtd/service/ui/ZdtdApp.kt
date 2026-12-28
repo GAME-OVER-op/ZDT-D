@@ -37,6 +37,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -83,6 +84,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1061,10 +1064,33 @@ private fun SeasonalAppTitle(
     contentAlignment = Alignment.CenterStart,
   ) {
     Box(modifier = Modifier.wrapContentSize()) {
+      val baseStyle = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
+      val baseSpacing = if (compact) 1.5.sp else 1.6.sp
+      val lightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+      if (isHome && christmasActive && lightTheme) {
+        // The New Year wordmark reads poorly on the white top card. Outline
+        // the whole mark — the letters and the hat together — with a dark
+        // stroke behind the regular fill, as only the hat used to be treated.
+        val outlineWidth = with(LocalDensity.current) { 1.2.dp.toPx() }
+        Text(
+          text = title,
+          letterSpacing = baseSpacing,
+          style = baseStyle.copy(
+            drawStyle = Stroke(
+              width = outlineWidth,
+              join = StrokeJoin.Round,
+            ),
+          ),
+          color = Color.Black.copy(alpha = 0.60f),
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
       Text(
         text = title,
-        letterSpacing = if (compact) 1.5.sp else 1.6.sp,
-        style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+        letterSpacing = baseSpacing,
+        style = baseStyle,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -1079,7 +1105,16 @@ private fun SeasonalAppTitle(
             .offset(x = 8.dp, y = if (compact) (-8).dp else (-9).dp)
             .size(if (compact) 30.dp else 33.dp)
             .clip(CircleShape)
-            .background(if (lightTheme) Color.Black.copy(alpha = 0.12f) else Color.Transparent),
+            .background(if (lightTheme) Color.Black.copy(alpha = 0.12f) else Color.Transparent)
+            .then(
+              if (lightTheme) {
+                // The hat part of the outlined wordmark: a thin ring around
+                // the hat's footprint keeps its white trim readable.
+                Modifier.border(1.dp, Color.Black.copy(alpha = 0.20f), CircleShape)
+              } else {
+                Modifier
+              }
+            ),
           contentAlignment = Alignment.Center,
         ) {
           Image(

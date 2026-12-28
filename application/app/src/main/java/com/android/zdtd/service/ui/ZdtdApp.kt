@@ -82,6 +82,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.drawBehind
@@ -1071,8 +1072,8 @@ private fun SeasonalAppTitle(
         .wrapContentSize()
         .drawBehind {
           if (!seasonalDim) return@drawBehind
-          // One common oval behind the whole mark — the letters and the hat
-          // together — instead of a separate disc over the hat only. The
+          // One common rounded plate behind the whole mark — the letters and
+          // the hat together — matching the floating top card's shape. The
           // bounds here wrap the mark itself, not the header row.
           val pad = 5.dp.toPx()
           val hatTop = (if (compact) 8.dp else 9.dp).toPx()
@@ -1081,15 +1082,19 @@ private fun SeasonalAppTitle(
           val top = -(hatTop + pad)
           val right = size.width + hatRight + pad
           val bottom = size.height + pad
-          drawOval(
+          val rect = Size(right - left, bottom - top)
+          val corner = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+          drawRoundRect(
             Color.Black.copy(alpha = 0.08f),
             topLeft = Offset(left, top),
-            size = Size(right - left, bottom - top),
+            size = rect,
+            cornerRadius = corner,
           )
-          drawOval(
+          drawRoundRect(
             Color.Black.copy(alpha = 0.30f),
             topLeft = Offset(left, top),
-            size = Size(right - left, bottom - top),
+            size = rect,
+            cornerRadius = corner,
             style = Stroke(1.dp.toPx()),
           )
         },

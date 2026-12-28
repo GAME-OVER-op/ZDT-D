@@ -3,6 +3,7 @@ use base64::{engine::general_purpose, Engine as _};
 use serde_yaml::{Mapping as YamlMapping, Value as YamlValue};
 use std::{fs, path::{PathBuf}};
 
+use super::parse::xray_outbound_definitions;
 use super::storage::*;
 use super::crud::*;
 
@@ -55,6 +56,18 @@ pub(super) fn normalize_provider_body(text: &str) -> Result<(String, usize)> {
         if decoded_uri_count > 0 {
             // Keep the original base64 representation; Mihomo accepts base64 URI providers.
             return Ok((text.trim().to_string() + "\n", decoded_uri_count));
+        }
+    }
+
+    // Happ commonly delivers whole Xray JSON configs (or arrays of them) instead
+    // of Clash YAML or share links. Convert every proxy outbound into the same
+    // Clash-style definition the node parser produces and emit them as a
+    // `proxies:` YAML provider, the way the Happwner bridge does for Mihomo.
+    if let Some(definitions) = xray_outbound_definitions(text) {
+        if !definitions.is_empty() {
+            let yaml = serde_yaml::to_string(&serde_json::json!({"proxies": definitions}))
+                .map_err(|e| anyhow::anyhow!("serialize Xray subscription provider: {e}"))?;
+            return Ok((yaml, definitions.len()));
         }
     }
 
@@ -145,3 +158,83 @@ pub(super) fn cleanup_profile_provider_copies(id: &str) {
     }
 }
 
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    /// A Happ/Xray subscription body: one config object whose outbounds carry
+    /// the proxy entries. Mirrors the structure served to Happ clients without
+    /// embedding any provider-specific data.
+    #[test]
+    fn xray_json_body_becomes_proxies_provider() {
+        let body = serde_json::json!({
+            "dns": {"servers": ["1.1.1.1"]},
+            "routing": {"rules": []},
+            "outbounds": [
+                {"tag": "proxy", "protocol": "vless", "settings": {"vnext": [{
+                    "address": "203.0.113.10", "port": 443,
+                    "users": [{"id": "11111111-2222-3333-4444-555555555555", "encryption": "none", "flow": "xtls-rprx-vision"}]
+                }]}, "streamSettings": {"network": "tcp", "security": "reality",
+                    "realitySettings": {"publicKey": "pubkey", "shortId": "abcd", "serverName": "sni.example", "fingerprint": "chrome"}}},
+                {"tag": "direct", "protocol": "freedom"},
+                {"tag": "block", "protocol": "blackhole"}
+            ],
+            "remarks": "Test list"
+        }).to_string();
+        let (provider, count) = normalize_provider_body(&body).expect("xray body must produce a provider");
+        assert_eq!(count, 1);
+        let root: YamlValue = serde_yaml::from_str(&provider).expect("provider must be valid yaml");
+        let proxies = root.get("proxies").and_then(YamlValue::as_sequence).expect("proxies list");
+        assert_eq!(proxies.len(), 1);
+        let proxy = proxies.first().unwrap();
+        assert_eq!(proxy.get("type").and_then(YamlValue::as_str), Some("vless"));
+        assert_eq!(proxy.get("name").and_then(YamlValue::as_str), Some("proxy"));
+        assert_eq!(proxy.get("server").and_then(YamlValue::as_str), Some("203.0.113.10"));
+        assert_eq!(proxy.get("port").and_then(YamlValue::as_i64), Some(443));
+        assert_eq!(proxy.get("uuid").and_then(YamlValue::as_str), Some("11111111-2222-3333-4444-555555555555"));
+        assert_eq!(proxy.get("flow").and_then(YamlValue::as_str), Some("xtls-rprx-vision"));
+        assert_eq!(proxy.get("pbk").and_then(YamlValue::as_str), Some("pubkey"));
+        assert_eq!(proxy.get("sid").and_then(YamlValue::as_str), Some("abcd"));
+        assert_eq!(proxy.get("servername").and_then(YamlValue::as_str), Some("sni.example"));
+        assert_eq!(proxy.get("security").and_then(YamlValue::as_str), Some("reality"));
+    }
+
+    /// An array of Xray configs (how Happ serves several servers) produces one
+    /// proxies entry per supported outbound.
+    #[test]
+    fn xray_json_array_becomes_proxies_provider() {
+        let body = serde_json::json!([
+            {"outbounds": [
+                {"tag": "one", "protocol": "vless", "settings": {"vnext": [{
+                    "address": "203.0.113.11", "port": 8443,
+                    "users": [{"id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}]
+                }]}, "streamSettings": {"network": "tcp", "security": "tls", "tlsSettings": {"serverName": "a.example"}}}
+            ]},
+            {"outbounds": [
+                {"tag": "two", "protocol": "trojan", "settings": {"servers": [{
+                    "address": "203.0.113.12", "port": 443, "password": "secret"
+                }]}, "streamSettings": {"network": "ws", "security": "tls", "wsSettings": {"path": "/ws"}, "tlsSettings": {"serverName": "b.example"}}}
+            ]}
+        ]).to_string();
+        let (provider, count) = normalize_provider_body(&body).expect("xray array must produce a provider");
+        assert_eq!(count, 2);
+        let root: YamlValue = serde_yaml::from_str(&provider).unwrap();
+        let proxies = root.get("proxies").and_then(YamlValue::as_sequence).unwrap();
+        assert_eq!(proxies.len(), 2);
+        assert_eq!(proxies[0].get("type").and_then(YamlValue::as_str), Some("vless"));
+        assert_eq!(proxies[1].get("type").and_then(YamlValue::as_str), Some("trojan"));
+        assert_eq!(proxies[1].get("password").and_then(YamlValue::as_str), Some("secret"));
+        assert_eq!(proxies[1].get("network").and_then(YamlValue::as_str), Some("ws"));
+    }
+
+    #[test]
+    fn plain_subscriptions_keep_their_existing_handling() {
+        let (provider, count) = normalize_provider_body("vless://11111111-2222-3333-4444-555555555555@203.0.113.9:443?security=reality&pbk=pubkey&sni=s.example#Node\n").unwrap();
+        assert_eq!(count, 1);
+        assert!(provider.contains("vless://"));
+        let (provider, count) = normalize_provider_body("proxies:\n  - name: n1\n    type: ss\n    server: 203.0.113.8\n    port: 8388\n    cipher: aes-128-gcm\n    password: pw\n").unwrap();
+        assert_eq!(count, 1);
+        assert!(provider.starts_with("proxies:"));
+    }
+}

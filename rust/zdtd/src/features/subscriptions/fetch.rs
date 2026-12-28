@@ -275,7 +275,9 @@ fn fetch_text_body(item: &Subscription, max_bytes: u64) -> Result<(String, Heade
     if text.starts_with('\u{feff}') { text.remove(0); }
     text = text.replace("\r\n", "\n").replace('\r', "\n");
     if text.contains('\0') { bail!("subscription response contains NUL bytes"); }
-    Ok((text, headers))
+    // A Happ-encrypted body (URL key parameter + Encrypt-Tag header) is decoded
+    // before any parsing so both proxy and file subscriptions see plaintext.
+    super::happ::apply_body_decryption(&item.url, &text, &headers).map(|text| (text, headers))
 }
 
 fn refresh_file_inner(item: &Subscription) -> Result<(String, SubscriptionStatus)> {

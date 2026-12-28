@@ -7,6 +7,7 @@ mod render;
 mod import;
 mod provider;
 mod worker;
+mod happ;
 
 pub use model::{SubscriptionStore, Subscription, SubscriptionInput, SubscriptionStatus, SubscriptionNode, SubscriptionLinks, SubscriptionLink, ImportNodeRequest, BulkImportNodesRequest, BulkImportFailure, BulkImportResult, ManualImportPreviewRequest, ManualImportRequest};
 pub use storage::{is_refreshing, root_path, store_path, data_root, provider_path, ensure_layout};

@@ -370,9 +370,74 @@ private fun customHeadersJson(text: String): JSONObject {
   return obj
 }
 
+/// Unwrap `happ://add/<inner>` links the same way the daemon does: strip the
+/// prefix, percent-decode once, then try a base64 payload; only http(s) inner
+/// links are accepted, everything else is returned unchanged (the daemon
+/// reports a precise error for unsupported happ:// links).
+internal fun unwrapHappSubscriptionUrl(raw: String): String {
+  val trimmed = raw.trim()
+  val prefix = "happ://add/"
+  if (!trimmed.startsWith(prefix, ignoreCase = true)) return trimmed
+  val payload = trimmed.substring(prefix.length).trim()
+  if (payload.isEmpty()) return trimmed
+  fun httpUrl(candidate: String): Boolean {
+    val lower = candidate.trim().lowercase(Locale.ROOT)
+    return lower.startsWith("http://") || lower.startsWith("https://")
+  }
+  val decoded: String = run {
+    if (payload.indexOf('%') >= 0) percentDecodeKeepPlus(payload).trim() else payload
+  }
+  if (httpUrl(decoded)) return decoded
+  runCatching {
+    val normalized = buildString {
+      for (ch in payload) {
+        when (ch) {
+          ' ', '\n', '\r', '\t' -> {}
+          '-' -> append('+')
+          '_' -> append('/')
+          else -> append(ch)
+        }
+      }
+      val remainder = length % 4
+      if (remainder != 0) repeat(4 - remainder) { append('=') }
+    }
+    val bytes = android.util.Base64.decode(normalized, android.util.Base64.DEFAULT)
+    val text = String(bytes, Charsets.UTF_8).trim()
+    if (bytes.isNotEmpty() && httpUrl(text)) text else null
+  }.getOrNull()?.let { return it }
+  return trimmed
+}
+
+private fun isPlainHttpUrl(raw: String): Boolean {
+  val lower = raw.trim().lowercase(Locale.ROOT)
+  return lower.startsWith("http://") || lower.startsWith("https://")
+}
+
+/// Percent-decode %XX escapes only, keeping '+' literal (mirrors the daemon).
+private fun percentDecodeKeepPlus(raw: String): String {
+  if (raw.indexOf('%') < 0) return raw
+  val out = StringBuilder(raw.length)
+  var index = 0
+  while (index < raw.length) {
+    val ch = raw[index]
+    if (ch == '%' && index + 2 < raw.length) {
+      val high = Character.digit(raw[index + 1], 16)
+      val low = Character.digit(raw[index + 2], 16)
+      if (high >= 0 && low >= 0) {
+        out.append(((high shl 4) or low).toChar())
+        index += 3
+        continue
+      }
+    }
+    out.append(ch)
+    index += 1
+  }
+  return out.toString()
+}
+
 private fun draftToJson(draft: MihomoSubscriptionDraft): JSONObject = JSONObject()
   .put("name", draft.name.trim())
-  .put("url", draft.url.trim())
+  .put("url", unwrapHappSubscriptionUrl(draft.url.trim()))
   .put("kind", draft.kind)
   .put("target_path", draft.targetPath.trim())
   .put("enabled", draft.enabled)
@@ -1622,7 +1687,9 @@ private fun MihomoSubscriptionEditorDialog(
   var previewing by remember { mutableStateOf(false) }
   var previewError by remember { mutableStateOf("") }
   val valid = state.name.trim().isNotBlank() &&
-    (state.url.startsWith("http://") || state.url.startsWith("https://")) &&
+    (state.url.trim().startsWith("http://") ||
+      state.url.trim().startsWith("https://") ||
+      unwrapHappSubscriptionUrl(state.url.trim()).let(::isPlainHttpUrl)) &&
     (state.kind != "file" || state.targetPath.isNotBlank()) &&
     (!state.hwidEnabled || state.hwid.trim().isNotBlank()) &&
     (!state.basicEnabled || state.basicUsername.trim().isNotBlank()) &&

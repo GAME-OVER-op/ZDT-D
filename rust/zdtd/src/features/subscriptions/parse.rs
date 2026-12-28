@@ -5,7 +5,7 @@ use reqwest::{Url};
 use serde_json::{json, Value as JsonValue};
 use serde_yaml::{Value as YamlValue};
 use sha2::{Digest, Sha256};
-use std::{collections::{BTreeMap}};
+use std::{collections::{BTreeMap, BTreeSet}};
 
 use super::model::*;
 use super::provider::*;
@@ -452,7 +452,37 @@ pub(super) fn xray_outbound_definitions(text: &str) -> Option<Vec<JsonValue>> {
     }
     if outbounds.is_empty() { return None; }
     let definitions: Vec<JsonValue> = outbounds.iter().filter_map(xray_outbound_to_definition).collect();
-    if definitions.is_empty() { None } else { Some(definitions) }
+    if definitions.is_empty() { None } else { Some(dedupe_definitions(definitions)) }
+}
+
+/// Collapse duplicate definitions. Happ arrays carry one full Xray config per
+/// server so the client can fall back automatically; without collapsing, one
+/// server produces dozens of identical nodes and the same proxy name repeats
+/// across configs. Identity includes the credentials and transport settings so
+/// genuinely different servers with a shared tag are all kept.
+fn dedupe_definitions(definitions: Vec<JsonValue>) -> Vec<JsonValue> {
+    let mut seen = BTreeSet::<String>::new();
+    let mut unique = Vec::<JsonValue>::with_capacity(definitions.len());
+    for definition in definitions {
+        let key = format!(
+            "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
+            normalized_protocol(&json_string_any(&definition, &["type", "protocol"])).to_ascii_lowercase(),
+            json_string_any(&definition, &["name", "tag", "remarks"]).trim().to_lowercase(),
+            json_string_any(&definition, &["server", "address", "host"]).to_ascii_lowercase(),
+            json_u16_any(&definition, &["port", "server_port", "server-port"]),
+            json_string_any(&definition, &["uuid", "id"]).to_ascii_lowercase(),
+            json_string_any(&definition, &["password"]),
+            json_string_any(&definition, &["cipher", "method"]).to_ascii_lowercase(),
+            json_string_any(&definition, &["flow"]).to_ascii_lowercase(),
+            json_string_any(&definition, &["network"]).to_ascii_lowercase(),
+            json_string_any(&definition, &["security"]).to_ascii_lowercase(),
+            json_string_any(&definition, &["servername", "sni"]).to_ascii_lowercase(),
+            json_string_any(&definition, &["pbk", "public-key", "public_key"]),
+            json_string_any(&definition, &["sid", "short-id", "short_id"]),
+        );
+        if seen.insert(key) { unique.push(definition); }
+    }
+    unique
 }
 
 pub(super) fn parse_subscription_nodes(item: &Subscription, text: &str) -> Result<Vec<SubscriptionNode>> {
@@ -485,6 +515,13 @@ pub(super) fn parse_subscription_nodes(item: &Subscription, text: &str) -> Resul
     let mut identity_occurrences = BTreeMap::<String, usize>::new();
     let mut nodes = Vec::new();
     for definition in definitions {
+        let server = json_string_any(&definition, &["server", "address", "host"]);
+        // Happ serves a placeholder Xray config ("App not supported") with
+        // vless outbounds pointing at 0.0.0.0:1 when the client is not
+        // authorized (for example when the provider requires x-hwid). Such
+        // entries are never real servers; dropping them keeps the refresh
+        // from overwriting working configs with dead placeholders.
+        if server.eq_ignore_ascii_case("0.0.0.0") { continue; }
         let protocol = normalized_protocol(&json_string_any(&definition, &["type", "protocol"]));
         let name = json_string_any(&definition, &["name", "tag", "remarks"]);
         let identity = format!("{}\0{}", protocol, name.trim().to_lowercase());
@@ -492,6 +529,7 @@ pub(super) fn parse_subscription_nodes(item: &Subscription, text: &str) -> Resul
         if let Some(node) = node_from_definition(&item.id, definition, *occurrence) { nodes.push(node); }
         *occurrence += 1;
     }
+    if nodes.is_empty() { bail!("subscription contains no usable server nodes"); }
     Ok(nodes)
 }
 
@@ -501,3 +539,109 @@ pub(super) fn bool_any(value: &JsonValue, keys: &[&str]) -> bool {
     }).unwrap_or(false)
 }
 
+
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    fn test_subscription(id: &str) -> Subscription {
+        Subscription {
+            id: id.to_string(),
+            name: "test".to_string(),
+            url: "https://sub.example/x".to_string(),
+            kind: default_kind(),
+            target_path: String::new(),
+            enabled: true,
+            basic_enabled: false,
+            basic_username: String::new(),
+            basic_password: String::new(),
+            hwid_enabled: false,
+            hwid: String::new(),
+            hwid_mode: default_hwid_mode(),
+            user_agent: String::new(),
+            send_device_headers: false,
+            device_locale: String::new(),
+            device_os: default_device_os(),
+            os_version: String::new(),
+            device_model: String::new(),
+            custom_headers: Default::default(),
+            use_remote_interval: false,
+            update_interval_minutes: 60,
+            created_at: 0,
+            modified_at: 0,
+        }
+    }
+
+    /// The Happ "App not supported" placeholder (vless to 0.0.0.0:1) must not
+    /// produce nodes, otherwise a refresh would overwrite linked configs with
+    /// a dead server.
+    #[test]
+    fn placeholder_servers_are_dropped() {
+        let item = test_subscription("sub_test");
+        let body = serde_json::json!({
+            "outbounds": [
+                {"tag": "proxy", "protocol": "vless", "settings": {"vnext": [{
+                    "address": "0.0.0.0", "port": 1,
+                    "users": [{"id": "00000000-0000-0000-0000-000000000000", "encryption": "none", "flow": ""}]
+                }]}},
+                {"tag": "direct", "protocol": "freedom"},
+                {"tag": "block", "protocol": "blackhole"},
+                {"tag": "FRAGMENT", "protocol": "freedom"}
+            ],
+            "remarks": "App not supported"
+        }).to_string();
+        let result = parse_subscription_nodes(&item, &body);
+        assert!(result.is_err(), "placeholder-only body must not produce nodes");
+    }
+
+    #[test]
+    fn real_servers_are_kept_and_placeholders_skipped() {
+        let item = test_subscription("sub_test");
+        let body = serde_json::json!([
+            {"outbounds": [
+                {"tag": "good", "protocol": "vless", "settings": {"vnext": [{
+                    "address": "203.0.113.20", "port": 443,
+                    "users": [{"id": "11111111-2222-3333-4444-555555555555", "encryption": "none", "flow": "xtls-rprx-vision"}]
+                }]}, "streamSettings": {"network": "tcp", "security": "reality",
+                    "realitySettings": {"publicKey": "pk", "shortId": "sid", "serverName": "sni.example"}}},
+                {"tag": "direct", "protocol": "freedom"}
+            ]},
+            {"outbounds": [
+                {"tag": "bad", "protocol": "vless", "settings": {"vnext": [{
+                    "address": "0.0.0.0", "port": 1,
+                    "users": [{"id": "00000000-0000-0000-0000-000000000000", "encryption": "none", "flow": ""}]
+                }]}},
+                {"tag": "direct", "protocol": "freedom"}
+            ]}
+        ]).to_string();
+        let nodes = parse_subscription_nodes(&item, &body).expect("mixed body must parse");
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].name, "good");
+        assert_eq!(nodes[0].server, "203.0.113.20");
+        assert_eq!(nodes[0].port, 443);
+        assert!(nodes[0].targets.contains(&"sing-box".to_string()));
+    }
+
+    /// Manual end-to-end check against a live provider response: point
+    /// ZDTD_HAPP_REAL_BODY_FILE at a downloaded subscription body and the test
+    /// runs the production parser over it. Without the variable the test is a
+    /// no-op, so nothing provider-specific is ever committed.
+    #[test]
+    fn real_subscription_body_parses_when_env_provided() {
+        let Ok(path) = std::env::var("ZDTD_HAPP_REAL_BODY_FILE") else { return; };
+        let Ok(body) = std::fs::read_to_string(path) else { panic!("cannot read ZDTD_HAPP_REAL_BODY_FILE"); };
+        let item = test_subscription("sub_real");
+        let nodes = parse_subscription_nodes(&item, body.trim()).expect("real body must parse");
+        assert!(!nodes.is_empty(), "real body must produce nodes");
+        let (provider, count) = super::super::provider::normalize_provider_body(body.trim())
+            .expect("real body must produce a provider");
+        assert!(count > 0);
+        assert!(provider.contains("proxies:"));
+        for node in nodes.iter().take(3) {
+            eprintln!("node: {} {} {} {}:{} targets={:?}", node.name, node.protocol, node.transport, node.server, node.port, node.targets);
+            assert!(!node.server.is_empty());
+            assert!(node.port > 0);
+        }
+        eprintln!("total nodes: {}", nodes.len());
+    }
+}

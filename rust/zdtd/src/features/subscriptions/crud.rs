@@ -98,8 +98,18 @@ pub(super) fn normalize_input(input: SubscriptionInput) -> Result<SubscriptionIn
 
     if i.name.is_empty() || i.name.chars().count() > 80 { bail!("subscription name must be 1..80 characters"); }
     if i.url.len() > 8192 { bail!("subscription URL is too long"); }
+    // Accept Happ add-links: `happ://add/https://...` (optionally percent- or
+    // base64-encoded) is unwrapped to the plain subscription URL it points at.
+    if let Some(inner) = super::happ::unwrap_add_link(&i.url) {
+        i.url = inner;
+    }
     let url = Url::parse(&i.url).context("invalid subscription URL")?;
-    if !matches!(url.scheme(), "http" | "https") { bail!("subscription URL must use http or https"); }
+    if !matches!(url.scheme(), "http" | "https") {
+        if url.scheme().eq_ignore_ascii_case("happ") {
+            bail!("this happ:// link is not supported; paste the direct http(s) subscription URL instead");
+        }
+        bail!("subscription URL must use http or https");
+    }
     if i.hwid_enabled && i.hwid.is_empty() { bail!("HWID is enabled but empty"); }
     if !matches!(i.hwid_mode.as_str(), "header" | "cookie") { bail!("hwid_mode must be header or cookie"); }
     if i.basic_enabled && i.basic_username.is_empty() { bail!("Basic auth username is empty"); }

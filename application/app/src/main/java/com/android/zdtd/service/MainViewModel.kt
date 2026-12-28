@@ -56,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -2151,7 +2152,17 @@ private fun clearDownloadedUpdateApk() {
         waitForStartupElapsed(startupStartedAt, timingPlan.connectingEndMs)
         if (!isActive) return@launchIO
         setStartupStage(StartupStage.LOADING_STATUS)
+        // Load the data the interface opens onto while the "initializing"
+        // stage is showing, and keep that stage until the fetches actually
+        // finish. Completing on the stage timer alone left the "loaded"
+        // indicator ahead of the data: on slow devices the first program
+        // screen opened before the programs list and daemon settings arrived.
+        val programsLoad = launch { refreshProgramsNow(force = false) }
+        val settingsLoad = launch { runCatching { refreshDaemonSettingsNow() } }
         waitForStartupElapsed(startupStartedAt, loadingStageStartAt)
+        if (!isActive) return@launchIO
+        programsLoad.join()
+        settingsLoad.join()
         if (!isActive) return@launchIO
         finishStartupHandshake()
         return@launchIO

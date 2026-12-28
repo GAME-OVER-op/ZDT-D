@@ -83,6 +83,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
@@ -1048,6 +1051,8 @@ private fun SeasonalAppTitle(
   modifier: Modifier = Modifier,
 ) {
   val christmasActive = rememberChristmasSeasonActive()
+  val lightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+  val seasonalDim = isHome && christmasActive && lightTheme
   val clickableModifier = if (isHome) {
     Modifier.clickable(
       interactionSource = remember { MutableInteractionSource() },
@@ -1058,23 +1063,36 @@ private fun SeasonalAppTitle(
   }
 
   Box(
-    modifier = modifier.then(clickableModifier),
+    modifier = modifier
+      .then(clickableModifier)
+      .drawBehind {
+        if (!seasonalDim) return@drawBehind
+        // One common oval behind the whole mark — the letters and the hat
+        // together — instead of a separate disc over the hat only.
+        val pad = 5.dp.toPx()
+        val hatTop = (if (compact) 8.dp else 9.dp).toPx()
+        val hatRight = 8.dp.toPx()
+        val left = -pad
+        val top = -(hatTop + pad)
+        val right = size.width + hatRight + pad
+        val bottom = size.height + pad
+        drawOval(
+          Color.Black.copy(alpha = 0.08f),
+          topLeft = Offset(left, top),
+          size = Size(right - left, bottom - top),
+        )
+        drawOval(
+          Color.Black.copy(alpha = 0.30f),
+          topLeft = Offset(left, top),
+          size = Size(right - left, bottom - top),
+          style = Stroke(1.dp.toPx()),
+        )
+      },
     contentAlignment = Alignment.CenterStart,
   ) {
     Box(modifier = Modifier.wrapContentSize()) {
       val baseStyle = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
       val baseSpacing = if (compact) 1.5.sp else 1.6.sp
-      val lightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
-      if (isHome && christmasActive && lightTheme) {
-        // The New Year wordmark reads poorly on the white top card. Dim the
-        // whole mark the way only the hat disc used to be dimmed: one soft
-        // plate behind the letters and the hat together.
-        Box(
-          Modifier
-            .matchParentSize()
-            .background(Color.Black.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
-        )
-      }
       Text(
         text = title,
         letterSpacing = baseSpacing,
@@ -1084,25 +1102,13 @@ private fun SeasonalAppTitle(
         overflow = TextOverflow.Ellipsis,
       )
       if (isHome && christmasActive) {
-        // The hat has white trim and a white pompom. On the light theme those parts
-        // disappear against the white top card, so add a small dimming disc behind it.
-        val lightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        // The common oval drawn behind the whole mark covers the hat's white
+        // trim on the light theme, so the hat needs no separate disc or ring.
         Box(
           modifier = Modifier
             .align(Alignment.TopEnd)
             .offset(x = 8.dp, y = if (compact) (-8).dp else (-9).dp)
-            .size(if (compact) 30.dp else 33.dp)
-            .clip(CircleShape)
-            .background(if (lightTheme) Color.Black.copy(alpha = 0.12f) else Color.Transparent)
-            .then(
-              if (lightTheme) {
-                // The hat part of the outlined wordmark: a thin ring around
-                // the hat's footprint keeps its white trim readable.
-                Modifier.border(1.dp, Color.Black.copy(alpha = 0.20f), CircleShape)
-              } else {
-                Modifier
-              }
-            ),
+            .size(if (compact) 30.dp else 33.dp),
           contentAlignment = Alignment.Center,
         ) {
           Image(

@@ -1064,24 +1064,14 @@ private fun SeasonalAppTitle(
     Box(modifier = Modifier.wrapContentSize()) {
       val baseStyle = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
       val baseSpacing = if (compact) 1.5.sp else 1.6.sp
-      // The title swaps per screen; a short cross-fade keeps the seasonal
-      // wordmark (and any other title) from popping in and out.
-      AnimatedContent(
-        targetState = title,
-        transitionSpec = {
-          (fadeIn(tween(160)) togetherWith fadeOut(tween(140)))
-        },
-        label = "seasonalTitleSwap",
-      ) { text ->
-        Text(
-          text = text,
-          letterSpacing = baseSpacing,
-          style = baseStyle,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
+      Text(
+        text = title,
+        letterSpacing = baseSpacing,
+        style = baseStyle,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
       if (isHome && christmasActive) {
         // The card's winter tint covers the hat's white trim on the light
         // theme, so the hat needs no separate disc or ring.

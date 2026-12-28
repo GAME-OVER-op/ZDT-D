@@ -70,7 +70,6 @@ fun OptionalToolsScreen(
   components: List<ApiModels.Component>,
   rootComponentStates: Map<String, RootBinaryComponentState>,
   actions: ZdtdActions,
-  onOpenUrnetwork: () -> Unit,
   topContentPadding: Dp = 0.dp,
   bottomContentPadding: Dp = 0.dp,
 ) {
@@ -141,6 +140,10 @@ fun OptionalToolsScreen(
       )
     }
     RootBinaryComponentCatalog.moduleComponents.forEach { spec ->
+      // URnetwork keeps two justified special cases: it resolves the installed
+      // flag from the local component state, and it is hidden on unsupported
+      // devices. Its card otherwise renders through the common path — the
+      // separate Settings button is gone.
       val isUrnetwork = spec == urnetwork
       val daemonState = components.firstOrNull { it.id == spec.id }
       val localState = rootComponentStates[spec.id] ?: RootBinaryComponentState(id = spec.id)
@@ -160,7 +163,6 @@ fun OptionalToolsScreen(
           versionLoading = versionLoading(spec.id),
           onInstall = { actions.installRootComponent(spec.id) },
           onRemove = { actions.removeRootComponent(spec.id) },
-          onOpenSettings = onOpenUrnetwork.takeIf { isUrnetwork },
           onShowReleases = if (spec.id in eligibleReleases) {
             { releasesTarget = spec.id to spec.displayName }
           } else null,
@@ -261,7 +263,6 @@ private fun GenericRootComponentCard(
   versionLoading: Boolean,
   onInstall: () -> Unit,
   onRemove: () -> Unit,
-  onOpenSettings: (() -> Unit)? = null,
   onShowReleases: (() -> Unit)? = null,
 ) {
   val statusText = when {
@@ -294,7 +295,6 @@ private fun GenericRootComponentCard(
     errorText = state.errorMessage,
     onInstall = onInstall,
     onRemove = onRemove,
-    onOpenSettings = onOpenSettings,
     onShowReleases = onShowReleases,
   )
 }
@@ -320,7 +320,6 @@ private fun OptionalBinaryUtilityCard(
   errorText: String?,
   onInstall: () -> Unit,
   onRemove: () -> Unit,
-  onOpenSettings: (() -> Unit)? = null,
   onShowReleases: (() -> Unit)? = null,
 ) {
   val accentColor = if (installed) Color(0xFF22C55E) else MaterialTheme.colorScheme.primary
@@ -416,21 +415,16 @@ private fun OptionalBinaryUtilityCard(
           }
         }
         if (installed) {
-          val settingsEnabled = onOpenSettings != null && !isWorking
           Button(
-            onClick = { onOpenSettings?.invoke() },
-            enabled = settingsEnabled,
+            onClick = {},
+            enabled = false,
             modifier = Modifier
               .weight(1f)
-              .tvFocusHighlight(RoundedCornerShape(18.dp), settingsEnabled),
+              .tvFocusHighlight(RoundedCornerShape(18.dp), false),
           ) {
-            if (onOpenSettings == null) {
-              Icon(Icons.Outlined.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.size(8.dp))
-              Text(stringResource(R.string.optional_tools_status_installed))
-            } else {
-              Text(stringResource(R.string.urnetwork_tab_settings))
-            }
+            Icon(Icons.Outlined.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(R.string.optional_tools_status_installed))
           }
           OutlinedButton(
             onClick = onRemove,

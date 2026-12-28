@@ -268,7 +268,6 @@ fun AppsHost(
         components = components,
         rootComponentStates = rootComponents,
         actions = actions,
-        onOpenUrnetwork = { onOpenProgram("urnetwork") },
         topContentPadding = topContentPadding,
         bottomContentPadding = bottomContentPadding,
       )

@@ -28,6 +28,11 @@ struct LocationSearchRequest {
     query: String,
 }
 
+#[derive(Deserialize)]
+struct DeviceRemoveRequest {
+    client_id: String,
+}
+
 fn default_provider_count() -> u16 {
     20
 }
@@ -325,8 +330,25 @@ pub(in crate::api) fn handle(
                 Err(e) => write_err(stream, e),
             }
         }
-        ("POST", ["api", "programs", "urnetwork", "providers", "search"]) => {
+        ("GET", ["api", "programs", "urnetwork", "devices"]) => {
+            match crate::programs::urnetwork::devices::list_devices() {
+                Ok(devices) => write_json(stream, 200, json!({"ok": true, "devices": devices})),
+                Err(e) => write_err(stream, e),
+            }
+        }
+        ("POST", ["api", "programs", "urnetwork", "devices", "remove"]) => {
             let result = (|| -> Result<serde_json::Value> {
+                let req: DeviceRemoveRequest =
+                    serde_json::from_slice(body).map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
+                crate::programs::urnetwork::devices::remove_device(&req.client_id)?;
+                Ok(json!({"ok": true}))
+            })();
+            match result {
+                Ok(value) => write_json(stream, 200, value),
+                Err(e) => write_err(stream, e),
+            }
+        }
+        ("POST", ["api", "programs", "urnetwork", "providers", "search"]) => {            let result = (|| -> Result<serde_json::Value> {
                 let req: DiscoverProvidersRequest = serde_json::from_slice(body)
                     .map_err(|e| anyhow::anyhow!("bad JSON body: {e}"))?;
                 let location = req.location_id.trim();

@@ -380,51 +380,145 @@ fn start_proxy_socks_watchdog() {
     }
     let started = std::thread::Builder::new()
         .name("urnetwork-ps-watchdog".into())
-        .spawn(move || loop {
-            thread::sleep(Duration::from_secs(10));
-            if !load_enabled() {
-                WATCHDOG_RUNNING.store(false, Ordering::SeqCst);
-                break;
-            }
-            if !proxy_socks_pids().is_empty() {
-                continue;
-            }
-            let Some(jwt) = auth::network_token() else {
-                continue;
-            };
-            let ports = load_ports();
-            if ports.proxy_port == 0 {
-                continue;
-            }
-            let Ok(bin) = find_module_binary("proxy-socks") else {
-                continue;
-            };
-            let setting = load_setting();
-            let (country, region, city) = normalized_locations(&setting);
-            match spawn_proxy_socks(
-                &bin,
-                ports.proxy_port,
-                &jwt,
-                &country,
-                &region,
-                &city,
-                &setting.provider_id,
-                &log_dir().join("proxy-socks.log"),
-            ) {
-                Ok(pid) if pid > 0 => {
-                    info!("urnetwork: watchdog spawned proxy-socks pid={pid}");
+        .spawn(move || {
+            // Park on the daemon's idle slot: while nothing touches the API
+            // the watchdog does not wake at all, and any API request wakes it
+            // instantly for a fresh check. The client limit hold stretches
+            // the park to the end of the official 15 min hold.
+            let mut seen = crate::runtime::idle::wake_epoch();
+            let mut limit_hold_until: Option<std::time::Instant> = None;
+            let mut limit_hold_reported = false;
+            loop {
+                let now = std::time::Instant::now();
+                let park_until = match limit_hold_until {
+                    Some(until) if until > now => until,
+                    _ => now + Duration::from_secs(10),
+                };
+                crate::runtime::idle::sleep_until(park_until, &mut seen);
+                if !load_enabled() {
+                    WATCHDOG_RUNNING.store(false, Ordering::SeqCst);
+                    clear_client_limit_flag();
+                    break;
                 }
-                Ok(_) => {
-                    info!("urnetwork: watchdog: outbound not reachable yet, keep waiting");
+                if !proxy_socks_pids().is_empty() {
+                    // Running: the device holds its client, the limit notice
+                    // (if it was set) is stale.
+                    clear_client_limit_flag();
+                    limit_hold_until = None;
+                    limit_hold_reported = false;
+                    continue;
                 }
-                Err(e) => {
-                    warn!("urnetwork: watchdog spawn failed: {e:#}");
+                if let Some(until) = limit_hold_until {
+                    if std::time::Instant::now() < until {
+                        continue;
+                    }
+                    limit_hold_until = None;
+                }
+                if last_failure_was_client_limit() && !limit_hold_reported {
+                    // The last run died on the network's client limit: hold
+                    // like the official device does, and tell the UI.
+                    set_client_limit_flag();
+                    limit_hold_until = Some(std::time::Instant::now() + CLIENT_LIMIT_HOLD);
+                    limit_hold_reported = true;
+                    warn!("urnetwork: client limit exceeded -> hold 15 min (free a device in the UI or wait)");
+                    continue;
+                }
+                let Some(jwt) = auth::network_token() else {
+                    continue;
+                };
+                let ports = load_ports();
+                if ports.proxy_port == 0 {
+                    continue;
+                }
+                let Ok(bin) = find_module_binary("proxy-socks") else {
+                    continue;
+                };
+                let setting = load_setting();
+                let (country, region, city) = normalized_locations(&setting);
+                match spawn_proxy_socks(
+                    &bin,
+                    ports.proxy_port,
+                    &jwt,
+                    &country,
+                    &region,
+                    &city,
+                    &setting.provider_id,
+                    &log_dir().join("proxy-socks.log"),
+                ) {
+                    Ok(pid) if pid > 0 => {
+                        info!("urnetwork: watchdog spawned proxy-socks pid={pid}");
+                        limit_hold_reported = false;
+                    }
+                    Ok(_) => {
+                        info!("urnetwork: watchdog: outbound not reachable yet, keep waiting");
+                    }
+                    Err(e) => {
+                        warn!("urnetwork: watchdog spawn failed: {e:#}");
+                    }
                 }
             }
         });
     if started.is_err() {
         WATCHDOG_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+/// The died-before-auth marker of the network's client limit, as the patched
+/// client prints it right before exiting.
+const CLIENT_LIMIT_MARKER: &str = "Client limit exceeded";
+
+/// How long the watchdog backs off after a client limit failure, matching the
+/// official device hold (the platform holds the client for at least 15 min).
+const CLIENT_LIMIT_HOLD: Duration = Duration::from_secs(15 * 60);
+
+fn client_limit_flag_path() -> std::path::PathBuf {
+    Path::new(URNETWORK_ROOT).join("state/client_limit.json")
+}
+
+pub fn client_limit_flag() -> bool {
+    client_limit_flag_path().is_file()
+}
+
+fn set_client_limit_flag() {
+    let path = client_limit_flag_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = fs::write(
+        &path,
+        format!(
+            "{{\"client_limit\":true,\"since\":{now}}}"
+        ),
+    );
+}
+
+fn clear_client_limit_flag() {
+    let _ = fs::remove_file(client_limit_flag_path());
+}
+
+/// True when the tail of the client's own log ends with the client limit
+/// failure (a dying run's last words before the process exits).
+fn last_failure_was_client_limit() -> bool {
+    let path = log_dir().join("proxy-socks.log");
+    let Ok(file) = fs::File::open(&path) else {
+        return false;
+    };
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = file;
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(8 * 1024);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return false;
+    }
+    let mut tail = Vec::new();
+    if file.read_to_end(&mut tail).is_err() {
+        return false;
+    }
+    String::from_utf8_lossy(&tail).contains(CLIENT_LIMIT_MARKER)
 }
 
 const URNETWORK_NET_BASE: u32 = 0xC612_6600; // 198.18.102.0/30 pool

@@ -60,6 +60,9 @@ pub struct StatusReport {
     pub urnetwork: UsageAgg,
     pub urnetwork_proxy_count: u32,
     pub urnetwork_provider_count: u32,
+    /// The device's last proxy-socks failure was the network's client limit
+    /// (the UI shows the wait-or-free-a-device notice while this is set).
+    pub urnetwork_client_limit: bool,
     pub tun2proxy: UsageAgg, // combined tun2socks/tun2proxy helper processes
     pub tor: UsageAgg,
     pub t2s: UsageAgg,       // t2s used by opera-proxy, sing-box, wireproxy and tor
@@ -269,6 +272,8 @@ fn collect_status_inner(wanted: Option<&[ProgramId]>) -> Result<StatusReport> {
         // separately: share-only runs must not look like a connected client.
         urnetwork_proxy_count: urnetwork_proxy_pids.len() as u32,
         urnetwork_provider_count: urnetwork_provider_pids.len() as u32,
+        urnetwork_client_limit: want(ProgramId::Urnetwork)
+            && crate::programs::urnetwork::client_limit_flag(),
         tun2proxy: agg_from_map(&tun2proxy_pids, &usage),
         tor: agg_from_map(&tor_pids, &usage),
         t2s: agg_from_map(&t2s_all_pids, &usage),

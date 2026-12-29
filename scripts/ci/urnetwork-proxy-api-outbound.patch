@@ -1,5 +1,5 @@
-diff --git a/socks/main.go b/socks/main.go
-index c6fd718..6246605 100644
+diff --git a/tmp/opencode/patchbase/socks/main.go b/tmp/opencode/urnetwork-bump/src/proxy/socks/main.go
+index f19ab99..2d09622 100644
 --- a/socks/main.go
 +++ b/socks/main.go
 @@ -8,6 +8,7 @@ import (
@@ -90,7 +90,53 @@ index c6fd718..6246605 100644
  	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
  	defer stop()
  
-@@ -200,10 +242,22 @@ Options:
+@@ -179,18 +221,33 @@ Options:
+ 			return err
+ 		}
+ 
+-		clientJWT, err := authNetworkClient(
+-			ctx,
+-			cfg.apiURL,
+-			jwt,
+-			&connect.AuthNetworkClientArgs{
+-				Description: "my device",
+-				DeviceSpec:  "socks5",
+-			},
+-		)
+-
+-		if err != nil {
+-			return fmt.Errorf("auth network client failed: %w", err)
++		// A saved client jwt from a previous run is reused as-is: one device
++		// keeps one client registration instead of minting a fresh one every
++		// start (the platform holds networks over their client limit).
++		clientJWT := ""
++		if p := os.Getenv("CLIENT_JWT_PATH"); p != "" {
++			if b, err := os.ReadFile(p); err == nil {
++				if s := strings.TrimSpace(string(b)); s != "" && clientJwtUsable(s) {
++					clientJWT = s
++				}
++			}
++		}
++		if clientJWT == "" {
++			clientJWT, err = authNetworkClient(
++				ctx,
++				cfg.apiURL,
++				jwt,
++				&connect.AuthNetworkClientArgs{
++					Description: "my device",
++					DeviceSpec:  "socks5",
++				},
++			)
++			if err != nil {
++				return fmt.Errorf("auth network client failed: %w", err)
++			}
++			if p := os.Getenv("CLIENT_JWT_PATH"); p != "" {
++				_ = os.WriteFile(p, []byte(clientJWT), 0o600)
++			}
+ 		}
+ 
+ 		clientID, err := parseByJwtClientId(clientJWT)
+@@ -200,10 +257,22 @@ Options:
  
  		fmt.Println("my clientID:", clientID)
  
@@ -114,7 +160,7 @@ index c6fd718..6246605 100644
  			// exclude self
  			[]connect.Id{
  				clientID,
-@@ -217,7 +271,7 @@ Options:
+@@ -217,7 +286,7 @@ Options:
  			&clientID,
  			// connect.DefaultClientSettingsNoNetworkEvents,
  			connect.DefaultClientSettings,
@@ -123,7 +169,7 @@ index c6fd718..6246605 100644
  		)
  
  		dev, err := connect.CreateTunWithDefaults(ctx)
-@@ -654,7 +708,7 @@ func getProviderSpec(
+@@ -662,7 +731,7 @@ func getProviderSpec(
  func login(ctx context.Context, apiURL, userAuth, password string) (string, error) {
  	api := connect.NewBringYourApi(
  		ctx,
@@ -132,7 +178,7 @@ index c6fd718..6246605 100644
  		apiURL,
  	)
  
-@@ -700,7 +754,7 @@ func login(ctx context.Context, apiURL, userAuth, password string) (string, erro
+@@ -708,7 +777,7 @@ func login(ctx context.Context, apiURL, userAuth, password string) (string, erro
  func loginWithAuthCode(ctx context.Context, apiURL, authCode string) (string, error) {
  	api := connect.NewBringYourApi(
  		ctx,
@@ -141,7 +187,7 @@ index c6fd718..6246605 100644
  		apiURL,
  	)
  
-@@ -719,7 +773,7 @@ func loginWithAuthCode(ctx context.Context, apiURL, authCode string) (string, er
+@@ -727,7 +796,7 @@ func loginWithAuthCode(ctx context.Context, apiURL, authCode string) (string, er
  
  func getProviderLocations(ctx context.Context, apiURL string, jwt string) (*FindLocationsResult, error) {
  
@@ -150,7 +196,7 @@ index c6fd718..6246605 100644
  
  	return connect.HttpGetWithStrategy(
  		ctx,
-@@ -741,7 +795,7 @@ func findProviderLocations(
+@@ -749,7 +818,7 @@ func findProviderLocations(
  	args *FindLocationsArgs,
  ) (*FindLocationsResult, error) {
  
@@ -159,7 +205,7 @@ index c6fd718..6246605 100644
  
  	return connect.HttpPostWithStrategy(
  		ctx,
-@@ -770,7 +824,7 @@ func findProviderLocations(
+@@ -778,7 +847,7 @@ func findProviderLocations(
  // }
  
  func findProviders(ctx context.Context, apiURL string, jwt string, args *FindProvidersArgs) (*FindProvidersResult, error) {
@@ -168,7 +214,7 @@ index c6fd718..6246605 100644
  
  	return connect.HttpPostWithStrategy(
  		ctx,
-@@ -784,7 +838,7 @@ func findProviders(ctx context.Context, apiURL string, jwt string, args *FindPro
+@@ -792,7 +861,7 @@ func findProviders(ctx context.Context, apiURL string, jwt string, args *FindPro
  }
  
  func authNetworkClient(ctx context.Context, apiURL, jwt string, req *connect.AuthNetworkClientArgs) (string, error) {
@@ -177,15 +223,14 @@ index c6fd718..6246605 100644
  
  	res, err := connect.HttpPostWithStrategy(
  		ctx,
-@@ -844,3 +898,26 @@ func mapSlice[T any, R any](s []T, f func(T) R) []R {
+@@ -852,3 +921,43 @@ func mapSlice[T any, R any](s []T, f func(T) R) []R {
  	}
  	return result
  }
 +
 +// parseSocksProxySetting accepts socks5://[user:pass@]host:port and returns
 +// the dial settings used for the client's own api and platform traffic.
-+func parseSocksProxySetting(raw string) (*connect.ProxySettings, error) {
-+	parsed, err := url.Parse(strings.TrimSpace(raw))
++func parseSocksProxySetting(raw string) (*connect.ProxySettings, error) {	parsed, err := url.Parse(strings.TrimSpace(raw))
 +	if err != nil {
 +		return nil, err
 +	}
@@ -203,4 +248,22 @@ index c6fd718..6246605 100644
 +		settings.Auth = &netproxy.Auth{User: parsed.User.Username(), Password: password}
 +	}
 +	return settings, nil
++}
++
++// clientJwtUsable reports whether a saved client jwt parses and carries a
++// future exp claim (with a day of margin). A stale or broken file is dropped
++// and the device registers fresh instead of failing against the platform.
++func clientJwtUsable(byJwt string) bool {
++	claims := gojwt.MapClaims{}
++	gojwt.NewParser().ParseUnverified(byJwt, claims)
++	exp, ok := claims["exp"]
++	if !ok {
++		return false
++	}
++	switch v := exp.(type) {
++	case float64:
++		return time.Now().Add(24*time.Hour).Unix() < int64(v)
++	default:
++		return false
++	}
 +}

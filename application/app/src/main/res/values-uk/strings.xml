@@ -2791,6 +2791,14 @@ APatch: 10700+</string>
     <string name="urnetwork_api_proxy_title">Вихідний канал API (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">Проксі SOCKS5/HTTP(S), через який демон звертається до API URnetwork. Можна вказати одну URL проксі, кілька через кому, URL текстового списку проксі або абсолютний шлях до файлу списку на пристрої.</string>
     <string name="urnetwork_autosave_hint">Автозбереження увімкнено. Зміни застосуються після перезапуску служби.</string>
+    <string name="urnetwork_devices_title">Автозбереження увімкнено. Зміни застосуються після перезапуску служби.</string>
+    <string name="urnetwork_devices_hint">Пристрої</string>
+    <string name="urnetwork_devices_empty">Зареєстровані клієнти цієї мережі. Невикористані можна видалити, щоб звільнити слот.</string>
+    <string name="urnetwork_devices_active">Поки немає зареєстрованих пристроїв</string>
+    <string name="urnetwork_devices_remove">активний</string>
+    <string name="urnetwork_devices_removed">Видалити пристрій</string>
+    <string name="urnetwork_client_limit_title">Пристрій видалено</string>
+    <string name="urnetwork_client_limit_hint">Ви перевищили ліміт мережі</string>
     <string name="urnetwork_api_proxy_invalid">Використовуйте URL проксі зі схемою: http://, https://, socks5:// або socks5h://. Також http(s)-URL текстового списку або абсолютний локальний шлях, що починається з /.</string>
     <string name="urnetwork_account_hint">Доступно після входу</string>
     <string name="urnetwork_account_providers">Перевірки провайдерів: %1$d</string>

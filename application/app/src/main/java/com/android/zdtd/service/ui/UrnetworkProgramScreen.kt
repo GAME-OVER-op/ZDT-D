@@ -131,6 +131,33 @@ private data class UrSettings(
     .put("provider_addr", providerAddr)
 }
 
+private data class UrDevice(
+  val clientId: String,
+  val description: String,
+  val deviceSpec: String,
+  val authTime: String,
+  val active: Boolean,
+)
+
+private fun parseUrDevices(array: org.json.JSONArray?): List<UrDevice> {
+  if (array == null) return emptyList()
+  return (0 until array.length()).mapNotNull { index ->
+    val row = array.optJSONObject(index) ?: return@mapNotNull null
+    val id = row.optString("client_id").trim()
+    if (id.isBlank()) {
+      null
+    } else {
+      UrDevice(
+        clientId = id,
+        description = row.optString("description").trim(),
+        deviceSpec = row.optString("device_spec").trim(),
+        authTime = row.optString("auth_time").trim(),
+        active = row.optBoolean("active", false),
+      )
+    }
+  }
+}
+
 private data class UrLocation(
   val id: String,
   val name: String,
@@ -216,6 +243,9 @@ internal fun UrnetworkSection(
   var providerSeq by remember { mutableStateOf(0) }
   var expandedLocation by rememberSaveable { mutableStateOf<String?>(null) }
   var exitPickerShown by rememberSaveable { mutableStateOf(false) }
+  var clientLimit by remember { mutableStateOf(false) }
+  var devices by remember { mutableStateOf<List<UrDevice>?>(null) }
+  var devicesLoading by remember { mutableStateOf(false) }
   var failedPolls by remember { mutableStateOf(0) }
   val signIn = remember { UrSignInForm() }
 
@@ -244,8 +274,35 @@ internal fun UrnetworkSection(
       val report = obj
       val proxyCount = report?.optInt("urnetwork_proxy_count", 0) ?: 0
       statusCount = report?.optJSONObject("urnetwork")?.optInt("count", 0) ?: 0
+      clientLimit = report?.optBoolean("urnetwork_client_limit", false) ?: false
       val expectingConnection = enabled && settings?.authorized == true
       failedPolls = if (expectingConnection && proxyCount == 0) (failedPolls + 1).coerceAtMost(30) else 0
+    }
+  }
+
+  fun notifyText(message: String) {
+    scope.launch { snackHost.showSnackbar(message) }
+  }
+
+  fun loadDevices() {
+    devicesLoading = true
+    actions.loadJsonData("$URNETWORK_API/devices") { obj ->
+      devices = parseUrDevices(obj?.optJSONArray("devices"))
+      devicesLoading = false
+    }
+  }
+
+  fun removeDevice(device: UrDevice) {
+    actions.postJsonResult(
+      "$URNETWORK_API/devices/remove",
+      JSONObject().put("client_id", device.clientId),
+    ) { obj ->
+      if (obj?.optBoolean("ok") == true) {
+        devices = devices?.filter { it.clientId != device.clientId }
+        notifyText(context.getString(R.string.urnetwork_devices_removed))
+      } else {
+        notifyText(obj?.optString("error").orEmpty().ifBlank { context.getString(R.string.save_failed) })
+      }
     }
   }
 
@@ -301,10 +358,6 @@ internal fun UrnetworkSection(
         }
       }
     }
-  }
-
-  fun notifyText(message: String) {
-    scope.launch { snackHost.showSnackbar(message) }
   }
 
   fun signOut() {
@@ -448,6 +501,7 @@ internal fun UrnetworkSection(
               locations = locations,
               onSave = ::saveSettings,
               onOpenExitPicker = { exitPickerShown = true },
+              clientLimit = clientLimit,
               onAuthorized = {
                 settings = settings?.copy(authorized = true)
                 loadAccount()
@@ -502,6 +556,14 @@ internal fun UrnetworkSection(
             }
             settings?.let { currentSettings ->
               UrTechnicalCard(currentSettings, savingSettings) { next -> saveSettings(next, notifyOnSuccess = false) }
+            }
+            if (settings?.authorized == true) {
+              UrDevicesCard(
+                devices = devices,
+                loading = devicesLoading,
+                onReload = ::loadDevices,
+                onRemove = ::removeDevice,
+              )
             }
           }
         }
@@ -580,6 +642,84 @@ private fun parseUrLocations(array: org.json.JSONArray?): List<UrLocation> {
       providerCount = row.optInt("provider_count", 0),
       type = row.optString("location_type").trim(),
     )
+  }
+}
+
+@Composable
+private fun UrDevicesCard(
+  devices: List<UrDevice>?,
+  loading: Boolean,
+  onReload: () -> Unit,
+  onRemove: (UrDevice) -> Unit,
+) {
+  LaunchedEffect(Unit) { onReload() }
+  SettingsCard(
+    title = stringResource(R.string.urnetwork_devices_title),
+    body = stringResource(R.string.urnetwork_devices_hint),
+    icon = Icons.Outlined.Devices,
+  ) {
+    AnimatedVisibility(visible = loading) {
+      LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+    val rows = devices.orEmpty()
+    if (!loading && rows.isEmpty()) {
+      Text(
+        stringResource(R.string.urnetwork_devices_empty),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    rows.forEach { device ->
+      val label = device.description.ifBlank {
+        device.deviceSpec.ifBlank { device.clientId.take(8) }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Surface(
+          modifier = Modifier.size(8.dp),
+          shape = CircleShape,
+          color = if (device.active) Color(0xFF87FB67) else MaterialTheme.colorScheme.outline,
+        ) {}
+        Column(Modifier.weight(1f)) {
+          Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          val spec = listOf(device.deviceSpec, device.authTime)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+          if (spec.isNotBlank()) {
+            Text(
+              spec,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        if (device.active) {
+          Text(
+            stringResource(R.string.urnetwork_devices_active),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        } else {
+          IconButton(onClick = { onRemove(device) }) {
+            Icon(
+              Icons.Outlined.Delete,
+              contentDescription = stringResource(R.string.urnetwork_devices_remove),
+              tint = MaterialTheme.colorScheme.error,
+            )
+          }
+        }
+      }
+    }
+    TextButton(onClick = onReload, modifier = Modifier.align(Alignment.End)) {
+      Text(stringResource(R.string.common_retry))
+    }
   }
 }
 
@@ -694,6 +834,7 @@ private fun UrConnectTab(
   signIn: UrSignInForm,
   onSave: (UrSettings, Boolean, (Boolean) -> Unit) -> Unit,
   onOpenExitPicker: () -> Unit,
+  clientLimit: Boolean,
   onAuthorized: () -> Unit,
   onSignOut: () -> Unit,
   actions: ZdtdActions,
@@ -725,6 +866,14 @@ private fun UrConnectTab(
 
     if (enabled && settings.authorized && running) {
       UrProvidersConnectedCard(exitIp)
+    }
+
+    if (enabled && clientLimit) {
+      SettingsCard(
+        title = stringResource(R.string.urnetwork_client_limit_title),
+        body = stringResource(R.string.urnetwork_client_limit_hint),
+        icon = Icons.Outlined.Warning,
+      )
     }
 
     if (enabled && settings.authorized && failedPolls >= 5) {
@@ -1004,10 +1153,15 @@ private fun UrMiniMap(
 ) {
   val accent = if (enabled && authorized) UrBlue else MaterialTheme.colorScheme.outline
   val globeFill = MaterialTheme.colorScheme.surfaceContainerHigh
+  // Dot colors follow the official app's provider states (ConnectViewModel
+  // getStateColor): green connected, yellow connecting, red offline.
+  val officialGreen = Color(0xFF87FB67)
+  val officialYellow = Color(0xFFE9F37D)
+  val officialRed = Color(0xFFFF6C58)
   val statusColor = when {
-    !authorized -> Color(0xFFF8523B)
-    enabled && running -> UrGreen
-    enabled -> Color(0xFFF5C242)
+    !authorized -> officialRed
+    enabled && running -> officialGreen
+    enabled -> officialYellow
     else -> accent
   }
 
@@ -1066,6 +1220,19 @@ private fun UrMiniMap(
     }
   }
 
+  // The official connected animation: when the service comes up, the dots
+  // settle in two waves (the first half, then the second) while the globe's
+  // petal outline closes around them.
+  var wasRunning by remember { mutableStateOf(false) }
+  val closing = remember { Animatable(0f) }
+  LaunchedEffect(running, authorized) {
+    if (enabled && running && !wasRunning) {
+      closing.snapTo(0f)
+      closing.animateTo(1f, tween(1500))
+    }
+    wasRunning = running
+  }
+
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(24.dp),
@@ -1104,7 +1271,9 @@ private fun UrMiniMap(
           // Dot sizes follow the official provider globe (ProviderGlobe.kt):
           // a 7-unit dot in its 600-unit space scales to ~3 units here, and
           // the selected ring keeps its gap/stroke ratio.
-          val dotRadius = 3f
+          // The dots are a touch larger than the official globe ratio and
+          // each carries a thin dark outline so it reads on the light plate.
+          val dotRadius = 4.2f
           dotAnim.forEach { (key, anim) ->
             val progress = anim.progress.value
             if (progress <= 0.01f) return@forEach
@@ -1113,20 +1282,35 @@ private fun UrMiniMap(
             val orbit = 34f + ((seed / 360) % 44).toFloat()
             val point = Offset(128f + cos(angle) * orbit, 128f + sin(angle) * orbit * 0.78f)
             val selectedPoint = dots.firstOrNull { it.key == key }?.selected == true
+            // The connected closing runs in two waves, like the official grid:
+            // the first half of the dots settles, then the second.
+            val dotIndex = dotAnim.keys.indexOf(key)
+            val half = dots.size / 2f
+            val wave = if (dotIndex.coerceAtLeast(0) < half) 0.30f else 0.62f
+            val closeT = ((closing.value - wave) / 0.25f).coerceIn(0f, 1f)
+            val closeBoost = (sin(closeT * PI) * 1.4f).toFloat()
             // Entrance is fade + scale from zero: the radius follows the same
-            // progress as the alpha, so a dot grows out of nothing.
-            val radius = dotRadius * progress
+            // progress as the alpha, so a dot grows out of nothing; the
+            // closing wave lifts it briefly, like the official grid.
+            val radius = dotRadius * progress + closeBoost
+            val outline = Stroke(1.1f * progress)
             if (enabled && authorized) {
               if (selectedPoint) {
                 drawCircle(statusColor.copy(alpha = progress), radius = radius, center = point)
                 drawCircle(
                   statusColor.copy(alpha = progress),
-                  radius = radius + (5f - dotRadius) * ringProgress.value,
+                  radius = radius + (5.6f - dotRadius) * ringProgress.value,
                   center = point,
                   style = Stroke(0.65f * progress),
                 )
               } else {
                 drawCircle(statusColor.copy(alpha = 0.75f * progress), radius = radius, center = point)
+                drawCircle(
+                  Color.Black.copy(alpha = 0.30f * progress),
+                  radius = radius + 0.8f,
+                  center = point,
+                  style = outline,
+                )
               }
             } else {
               drawCircle(

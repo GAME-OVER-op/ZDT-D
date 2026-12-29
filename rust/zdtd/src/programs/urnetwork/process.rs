@@ -33,6 +33,12 @@ pub(super) fn spawn_proxy_socks(
     // bootstrap must leave through the same outbound the daemon uses. Only
     // socks5 is supported by the patched client strategy. A spawn probes
     // fresh: a memoized failure may only mean the outbound was not up yet.
+    // The client jwt path is passed so a previous run's registration is
+    // reused instead of minting a fresh client every start.
+    cmd.env(
+        "CLIENT_JWT_PATH",
+        crate::programs::urnetwork::auth::state_dir().join("client_jwt"),
+    );
     if let Some(outbound) = super::api_outbound::resolve_api_proxy_fresh() {
         let outbound = outbound.trim();
         if outbound.starts_with("socks5://") || outbound.starts_with("socks5h://") {

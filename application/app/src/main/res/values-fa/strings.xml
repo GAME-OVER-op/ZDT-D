@@ -2789,6 +2789,14 @@ APatch: 10700+</string>
     <string name="urnetwork_api_proxy_title">خروجی API (api_proxy)</string>
     <string name="urnetwork_api_proxy_desc">پروکسی SOCKS5/HTTP(S) که سرویس برای دسترسی به API URnetwork استفاده میکند. میتوانید یک URL پروکسی، چند URL جدا شده با کاما، یک URL به فهرست متنی پروکسی یا مسیر مطلق فایل فهرست ذخیرهشده روی دستگاه مشخص کنید.</string>
     <string name="urnetwork_autosave_hint">ذخیره خودکار فعال است. تغییرات پس از راه‌اندازی دوباره سرویس اعمال می‌شوند.</string>
+    <string name="urnetwork_devices_title">ذخیره خودکار فعال است. تغییرات پس از راه‌اندازی دوباره سرویس اعمال می‌شوند.</string>
+    <string name="urnetwork_devices_hint">دستگاه‌ها</string>
+    <string name="urnetwork_devices_empty">کلاینت‌های ثبت‌شدهٔ این شبکه. موارد استفاده‌نشده را می‌توان حذف کرد تا یک جا آزاد شود.</string>
+    <string name="urnetwork_devices_active">هنوز دستگاهی ثبت نشده است</string>
+    <string name="urnetwork_devices_remove">فعال</string>
+    <string name="urnetwork_devices_removed">حذف دستگاه</string>
+    <string name="urnetwork_client_limit_title">دستگاه حذف شد</string>
+    <string name="urnetwork_client_limit_hint">شما از حد شبکه فراتر رفته‌اید</string>
     <string name="urnetwork_api_proxy_invalid">از نشانیهای پروکسی با scheme استفاده کنید: http:// یا https:// یا socks5:// یا socks5h://. همچنین URL http(s) فهرست متنی یا مسیر محلی مطلق شروعشده با /.</string>
     <string name="urnetwork_account_hint">پس از ورود در دسترس است</string>
     <string name="urnetwork_account_providers">بررسیهای ارائهدهندگان: %1$d</string>

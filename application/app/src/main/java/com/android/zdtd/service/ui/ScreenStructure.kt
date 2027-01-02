@@ -1,5 +1,6 @@
 package com.android.zdtd.service.ui
 
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -277,11 +278,15 @@ internal fun TabAnimatedContent(
 ) {
   AnimatedContent(
     targetState = tab,
+    modifier = Modifier.fillMaxWidth(),
+    contentAlignment = Alignment.TopStart,
     transitionSpec = {
       val direction = if (targetState > initialState) 1 else -1
       val enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { it * direction / 8 }
       val exit = fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { -it * direction / 8 }
-      (enter togetherWith exit)
+      // Without clip=false AnimatedContent clips the outgoing tab to the
+      // resizing box, leaving a sliced remnant of another tab on screen.
+      (enter togetherWith exit).using(SizeTransform(clip = false))
     },
     label = "toolTabTransition",
   ) { current ->
